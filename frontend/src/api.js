@@ -28,7 +28,12 @@ export async function apiRequest(url, options = {}) {
     payload = text ? { detail: text } : null;
   }
 
-  if (response.status === 401 && redirectOnUnauthorized) {
+  const detailText = typeof payload?.detail === 'string' ? payload.detail : '';
+  if (
+    response.status === 401 &&
+    redirectOnUnauthorized &&
+    (!detailText || detailText === 'Admin authentication required')
+  ) {
     window.location.href = '/admin';
     throw new Error('管理员会话已失效，请重新登录');
   }

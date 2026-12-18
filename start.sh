@@ -13,8 +13,12 @@ load_env() {
   fi
 
   set -a
+  tmp_env="$(mktemp)"
+  # .env 若带 Windows 换行，source 后端口会变成 "8000\r"，uvicorn 无法启动。
+  tr -d '\r' < "$ENV_FILE" > "$tmp_env"
   # shellcheck disable=SC1090
-  source "$ENV_FILE"
+  source "$tmp_env"
+  rm -f "$tmp_env"
   set +a
 }
 

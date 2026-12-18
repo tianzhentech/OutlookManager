@@ -109,11 +109,16 @@ function showNotification(message, type = 'info', title = '', duration = 5000) {
         info: title || '提示'
     };
 
+    const safeMessage = String(message || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     notification.innerHTML = `
-        <div class="notification-icon">${icons[type]}</div>
+        <div class="notification-icon">${icons[type] || ''}</div>
         <div class="notification-content">
-            <div class="notification-title">${titles[type]}</div>
-            <div class="notification-message">${message}</div>
+            <div class="notification-title">${titles[type] || ''}</div>
+            <div class="notification-message">${safeMessage}</div>
         </div>
         <button class="notification-close" onclick="closeNotification(this)">×</button>
     `;
@@ -163,16 +168,28 @@ async function apiRequest(url, options = {}) {
             ...options
         });
 
-        if (response.status === 401) {
+        let payload = null;
+        try {
+            payload = await response.json();
+        } catch (_parseError) {
+            payload = null;
+        }
+
+        const detailText = payload && typeof payload.detail === 'string' ? payload.detail : '';
+        if (response.status === 401 && (!detailText || detailText === 'Admin authentication required')) {
             window.location.href = '/admin';
             throw new Error('管理员会话已失效，请重新登录');
         }
 
         if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            let detail = detailText || response.statusText;
+            if (!detailText && payload?.detail) {
+                detail = JSON.stringify(payload.detail);
+            }
+            throw new Error(detail || `HTTP ${response.status}`);
         }
 
-        return await response.json();
+        return payload;
     } catch (error) {
         console.error('API请求失败:', error);
         throw error;

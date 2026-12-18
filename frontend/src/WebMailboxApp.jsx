@@ -27,7 +27,7 @@ import {
   Typography,
 } from 'antd';
 import { apiRequest } from './api.js';
-import { formatEmailDate } from './utils.js';
+import { formatEmailDate, parseWebPathname } from './utils.js';
 
 const folderOptions = [
   { label: '全部', value: 'all' },
@@ -35,25 +35,9 @@ const folderOptions = [
   { label: '垃圾箱', value: 'junk' },
 ];
 
-function safeDecode(value) {
-  try {
-    return decodeURIComponent(value);
-  } catch (_error) {
-    return value;
-  }
-}
-
 function parseWebRoute() {
-  const rawPath = window.location.pathname.replace(/^\/web\//, '');
-  const detailMarker = '/detail/';
-  const detailIndex = rawPath.indexOf(detailMarker);
-  const rawCredential = detailIndex >= 0 ? rawPath.slice(0, detailIndex) : rawPath;
-  const rawMessageId = detailIndex >= 0 ? rawPath.slice(detailIndex + detailMarker.length) : '';
-
-  return {
-    credentialPath: safeDecode(rawCredential),
-    messageId: rawMessageId ? safeDecode(rawMessageId) : '',
-  };
+  // location.pathname 已经由浏览器解码过一次，再 decodeURIComponent 会把密码里的 %2F 变成斜杠。
+  return parseWebPathname(window.location.pathname);
 }
 
 function boundedInt(value, fallback, min, max) {
@@ -270,9 +254,11 @@ export function WebMailboxApp() {
       page_size: String(pageSize),
     });
     const eventSource = new EventSource(`/web/${encodeURIComponent(credentialPath)}/events?${params.toString()}`);
+    let streamReady = false;
     setRealtime({ status: 'processing', text: '实时监听连接中' });
 
     eventSource.addEventListener('ready', (event) => {
+      streamReady = true;
       try {
         const payload = JSON.parse(event.data || '{}');
         setRealtime({ status: 'success', text: `实时监听中（当前 ${Number(payload.total_emails || 0)} 封）` });
@@ -286,7 +272,16 @@ export function WebMailboxApp() {
       setRealtime({ status: 'warning', text: '检测到新邮件' });
     });
 
-    eventSource.addEventListener('error', () => {
+    eventSource.addEventListener('error', (event) => {
+      if (event?.data) {
+        setRealtime({ status: 'error', text: '实时监听出错' });
+        return;
+      }
+      if (!streamReady) {
+        eventSource.close();
+        setRealtime({ status: 'error', text: '实时监听失败' });
+        return;
+      }
       setRealtime((state) => (state.status === 'warning' ? state : { status: 'processing', text: '实时监听重连中' }));
     });
 
