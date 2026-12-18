@@ -35,9 +35,72 @@ const folderOptions = [
   { label: '垃圾箱', value: 'junk' },
 ];
 
-function parseWebRoute() {
-  // location.pathname 已经由浏览器解码过一次，再 decodeURIComponent 会把密码里的 %2F 变成斜杠。
-  return parseWebPathname(window.location.pathname);
+function parseMailboxRoute() {
+  const pathname = window.location.pathname;
+  const params = new URLSearchParams(window.location.search);
+
+  if (pathname.startsWith('/web/')) {
+    const parsed = parseWebPathname(pathname);
+    return {
+      mode: 'legacy',
+      credentialPath: parsed.credentialPath,
+      accessKey: '',
+      mailPwd: '',
+      messageId: parsed.messageId,
+    };
+  }
+
+  const keyMatch = pathname.match(/^\/key=([^/]+)/);
+  if (keyMatch) {
+    const rest = pathname.slice(`/key=${keyMatch[1]}`.length);
+    return {
+      mode: 'key',
+      credentialPath: '',
+      accessKey: keyMatch[1],
+      mailPwd: params.get('MailPWD') || '',
+      messageId: rest.startsWith('/detail/') ? rest.slice('/detail/'.length) : '',
+    };
+  }
+
+  return {
+    mode: 'legacy',
+    credentialPath: '',
+    accessKey: '',
+    mailPwd: '',
+    messageId: '',
+  };
+}
+
+function buildMailboxApi(route, suffix, extraParams = {}) {
+  const params = new URLSearchParams();
+  Object.entries(extraParams).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && String(value) !== '') {
+      params.set(key, String(value));
+    }
+  });
+  if (route.mode === 'key') {
+    params.set('MailPWD', route.mailPwd || '');
+    const query = params.toString();
+    return `/key=${encodeURIComponent(route.accessKey)}${suffix}${query ? `?${query}` : ''}`;
+  }
+  const query = params.toString();
+  return `/web/${encodeURIComponent(route.credentialPath)}${suffix}${query ? `?${query}` : ''}`;
+}
+
+function buildPageUrl(route, queryState, messageId = '') {
+  const params = new URLSearchParams({
+    folder: queryState.folder,
+    page: String(queryState.page),
+    page_size: String(queryState.pageSize),
+  });
+  if (route.mode === 'key' && route.mailPwd) {
+    params.set('MailPWD', route.mailPwd);
+  }
+  const suffix = messageId ? `/detail/${encodeURIComponent(messageId)}` : '';
+  if (route.mode === 'key') {
+    return `/key=${encodeURIComponent(route.accessKey)}${suffix}?${params.toString()}`;
+  }
+  return `/web/${encodeURIComponent(route.credentialPath)}${suffix}?${params.toString()}`;
 }
 
 function boundedInt(value, fallback, min, max) {
@@ -58,21 +121,6 @@ function mailboxFromCredential(credentialPath) {
   return String(credentialPath || '').split('----')[0] || 'Outlook 邮箱';
 }
 
-function buildListUrl(credentialPath, queryState) {
-  const params = new URLSearchParams({
-    folder: queryState.folder,
-    page: String(queryState.page),
-    page_size: String(queryState.pageSize),
-  });
-  return `/web/${encodeURIComponent(credentialPath)}?${params.toString()}`;
-}
-
-function buildDetailUrl(credentialPath, messageId, queryState) {
-  const listUrl = buildListUrl(credentialPath, queryState);
-  const query = listUrl.includes('?') ? listUrl.slice(listUrl.indexOf('?')) : '';
-  return `/web/${encodeURIComponent(credentialPath)}/detail/${encodeURIComponent(messageId)}${query}`;
-}
-
 function filterEmails(emails, search) {
   const keyword = search.trim().toLowerCase();
   if (!keyword) return emails;
@@ -83,17 +131,17 @@ function filterEmails(emails, search) {
   });
 }
 
-function WebMailboxDetailDrawer({ credentialPath, messageId, open, onClose, onRead }) {
+function WebMailboxDetailDrawer({ detailUrl, messageId, open, onClose, onRead }) {
   const { message } = App.useApp();
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!open || !credentialPath || !messageId) return;
+    if (!open || !detailUrl || !messageId) return;
 
     setDetail(null);
     setLoading(true);
-    apiRequest(`/web/${encodeURIComponent(credentialPath)}/message/${encodeURIComponent(messageId)}`, {
+    apiRequest(detailUrl, {
       redirectOnUnauthorized: false,
     })
       .then((data) => {
@@ -102,7 +150,7 @@ function WebMailboxDetailDrawer({ credentialPath, messageId, open, onClose, onRe
       })
       .catch((error) => message.error(`加载邮件详情失败：${error.message}`))
       .finally(() => setLoading(false));
-  }, [credentialPath, messageId, open, message, onRead]);
+  }, [detailUrl, messageId, open, message, onRead]);
 
   return (
     <Drawer
@@ -159,16 +207,18 @@ function WebMailboxDetailDrawer({ credentialPath, messageId, open, onClose, onRe
 
 export function WebMailboxApp() {
   const { message } = App.useApp();
-  const routeInfo = useMemo(() => parseWebRoute(), []);
+  const routeInfo = useMemo(() => parseMailboxRoute(), []);
   const initialQuery = useMemo(() => parseQueryState(), []);
-  const [credentialPath] = useState(routeInfo.credentialPath);
+  const [route] = useState(routeInfo);
   const [detailMessageId, setDetailMessageId] = useState(routeInfo.messageId);
   const [folder, setFolder] = useState(initialQuery.folder);
   const [page, setPage] = useState(initialQuery.page);
   const [pageSize, setPageSize] = useState(initialQuery.pageSize);
   const [emails, setEmails] = useState([]);
   const [total, setTotal] = useState(0);
-  const [mailboxEmail, setMailboxEmail] = useState(mailboxFromCredential(routeInfo.credentialPath));
+  const [mailboxEmail, setMailboxEmail] = useState(
+    routeInfo.mode === 'key' ? '快捷取件' : mailboxFromCredential(routeInfo.credentialPath),
+  );
   const [authMode, setAuthMode] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -181,31 +231,31 @@ export function WebMailboxApp() {
 
   const pushListUrl = useCallback(
     (nextState) => {
-      window.history.pushState(null, '', buildListUrl(credentialPath, nextState));
+      window.history.pushState(null, '', buildPageUrl(route, nextState));
     },
-    [credentialPath],
+    [route],
   );
 
   const loadEmails = useCallback(
     async (forceRefresh = false) => {
-      if (!credentialPath) return;
+      const ready = route.mode === 'key' ? route.accessKey : route.credentialPath;
+      if (!ready) return;
 
       setLoading(true);
       setLoadError('');
       try {
-        const params = new URLSearchParams({
-          folder,
-          page: String(page),
-          page_size: String(pageSize),
-        });
-        if (forceRefresh) params.set('refresh', 'true');
-
-        const data = await apiRequest(`/web/${encodeURIComponent(credentialPath)}/messages?${params.toString()}`, {
-          redirectOnUnauthorized: false,
-        });
+        const data = await apiRequest(
+          buildMailboxApi(route, '/messages', {
+            folder,
+            page,
+            page_size: pageSize,
+            refresh: forceRefresh ? 'true' : '',
+          }),
+          { redirectOnUnauthorized: false },
+        );
         setEmails(data.emails || []);
         setTotal(Number(data.total_emails || 0));
-        setMailboxEmail(data.email_id || mailboxFromCredential(credentialPath));
+        setMailboxEmail(data.email_id || (route.mode === 'key' ? '快捷取件' : mailboxFromCredential(route.credentialPath)));
         setAuthMode(String(data.auth_mode || 'imap').toUpperCase());
         setLastUpdate(new Date().toLocaleString());
         setHasNewMail(false);
@@ -217,7 +267,7 @@ export function WebMailboxApp() {
         setLoading(false);
       }
     },
-    [credentialPath, folder, page, pageSize, message],
+    [route, folder, page, pageSize, message],
   );
 
   useEffect(() => {
@@ -230,7 +280,7 @@ export function WebMailboxApp() {
 
   useEffect(() => {
     const syncFromBrowser = () => {
-      const nextRoute = parseWebRoute();
+      const nextRoute = parseMailboxRoute();
       const nextQuery = parseQueryState();
       setDetailMessageId(nextRoute.messageId);
       setFolder(nextQuery.folder);
@@ -243,17 +293,14 @@ export function WebMailboxApp() {
   }, []);
 
   useEffect(() => {
-    if (!credentialPath) return undefined;
+    const ready = route.mode === 'key' ? route.accessKey : route.credentialPath;
+    if (!ready) return undefined;
     if (typeof EventSource === 'undefined') {
       setRealtime({ status: 'warning', text: '浏览器不支持实时监听' });
       return undefined;
     }
 
-    const params = new URLSearchParams({
-      folder,
-      page_size: String(pageSize),
-    });
-    const eventSource = new EventSource(`/web/${encodeURIComponent(credentialPath)}/events?${params.toString()}`);
+    const eventSource = new EventSource(buildMailboxApi(route, '/events', { folder, page_size: pageSize }));
     let streamReady = false;
     setRealtime({ status: 'processing', text: '实时监听连接中' });
 
@@ -286,7 +333,7 @@ export function WebMailboxApp() {
     });
 
     return () => eventSource.close();
-  }, [credentialPath, folder, pageSize]);
+  }, [route, folder, pageSize]);
 
   const filteredEmails = useMemo(() => filterEmails(emails, search), [emails, search]);
 
@@ -298,7 +345,7 @@ export function WebMailboxApp() {
 
   const openDetail = (messageId) => {
     setDetailMessageId(messageId);
-    window.history.pushState(null, '', buildDetailUrl(credentialPath, messageId, queryState));
+    window.history.pushState(null, '', buildPageUrl(route, queryState, messageId));
   };
 
   const closeDetail = () => {
@@ -474,7 +521,9 @@ export function WebMailboxApp() {
           </div>
         </Space>
         <WebMailboxDetailDrawer
-          credentialPath={credentialPath}
+          detailUrl={
+            detailMessageId ? buildMailboxApi(route, `/message/${encodeURIComponent(detailMessageId)}`) : ''
+          }
           messageId={detailMessageId}
           open={Boolean(detailMessageId)}
           onClose={closeDetail}

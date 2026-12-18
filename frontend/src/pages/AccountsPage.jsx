@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  CopyOutlined,
   DeleteOutlined,
   EditOutlined,
   InboxOutlined,
@@ -231,7 +232,29 @@ function AccountEditModal({ emailId, open, onOpenChange, onSaved }) {
         <ProDescriptions.Item label="AT 过期">{formatDateTime(detail?.access_token_expires_at)}</ProDescriptions.Item>
         <ProDescriptions.Item label="RT 过期">{formatDateTime(detail?.refresh_token_expires_at)}</ProDescriptions.Item>
       </ProDescriptions>
-      <ProFormText name="mailbox_password" label="邮箱密码" placeholder="用于 /web/邮箱----邮箱密码 快速取件" />
+      <ProFormText name="mailbox_password" label="邮箱密码" placeholder="用于生成 /key=<key>?MailPWD=<邮箱密码>" />
+      {detail?.quick_link ? (
+        <Space direction="vertical" size={6} className="full-width quick-link-box">
+          <Typography.Text strong>快捷取件链接</Typography.Text>
+          <Typography.Paragraph className="quick-link-text" copyable={{ text: detail.quick_link }}>
+            {detail.quick_link}
+          </Typography.Paragraph>
+          <Button
+            htmlType="button"
+            icon={<CopyOutlined />}
+            onClick={() =>
+              navigator.clipboard.writeText(detail.quick_link).then(
+                () => message.success('快捷链接已复制'),
+                () => message.error('复制失败，请手动选择链接'),
+              )
+            }
+          >
+            复制快捷链接
+          </Button>
+        </Space>
+      ) : (
+        <Typography.Text type="secondary">未设置邮箱密码，暂无快捷链接。旧版 /web/邮箱----密码 仍可使用。</Typography.Text>
+      )}
       <ProFormTextArea
         name="refresh_token"
         label="Refresh Token"
@@ -343,6 +366,24 @@ export function AccountsPage({ refreshKey, onOpenEmails, onRefresh }) {
       render: (_, row) => <Tag color="blue">{(row.auth_mode || 'imap').toUpperCase()}</Tag>,
     },
     {
+      title: '快捷链接',
+      dataIndex: 'quick_link',
+      search: false,
+      width: 280,
+      render: (_, row) =>
+        row.quick_link ? (
+          <Typography.Paragraph
+            className="quick-link-text"
+            ellipsis={{ rows: 2, tooltip: row.quick_link }}
+            copyable={{ text: row.quick_link, tooltips: ['复制快捷链接', '已复制'] }}
+          >
+            {row.quick_link}
+          </Typography.Paragraph>
+        ) : (
+          <Typography.Text type="secondary">未设置密码</Typography.Text>
+        ),
+    },
+    {
       title: 'Client ID',
       dataIndex: 'client_id',
       search: false,
@@ -428,7 +469,7 @@ export function AccountsPage({ refreshKey, onOpenEmails, onRefresh }) {
         columns={columns}
         cardBordered
         className="admin-table"
-        scroll={{ x: 760 }}
+        scroll={{ x: 1080 }}
         request={async (params) => {
           const query = buildQuery({
             page: params.current || 1,

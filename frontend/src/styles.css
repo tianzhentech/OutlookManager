@@ -72,7 +72,16 @@ body {
 }
 
 .form-shell {
-  max-width: 900px;
+  max-width: 980px;
+}
+
+.quick-link-text {
+  margin-bottom: 0 !important;
+  word-break: break-all;
+}
+
+.quick-link-box {
+  margin-bottom: 16px;
 }
 
 .form-actions {

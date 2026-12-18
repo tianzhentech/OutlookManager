@@ -206,6 +206,37 @@ async function refreshAccountToken(emailId, event = null) {
     }
 }
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+async function copyTextValue(value, successMessage) {
+    const text = String(value || '').trim();
+    if (!text) {
+        showWarning('没有可复制的快捷链接');
+        return;
+    }
+    try {
+        await navigator.clipboard.writeText(text);
+        showSuccess(successMessage || '快捷链接已复制');
+    } catch (error) {
+        showError('复制失败，请手动选择链接');
+    }
+}
+
+function copyQuickLinkFromButton(button, event) {
+    if (event) {
+        event.stopPropagation();
+        event.preventDefault();
+    }
+    copyTextValue(button?.dataset?.quickLink || '', '快捷链接已复制');
+}
+
 function isGuid(value) {
     return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(value);
 }
@@ -379,6 +410,10 @@ async function openAccountInfoModal(emailId, event = null) {
     document.getElementById('accountInfoRtExpires').value = '加载中...';
     document.getElementById('accountInfoAccessToken').value = '加载中...';
     document.getElementById('accountInfoMailboxPassword').value = '';
+    const quickLinkField = document.getElementById('accountInfoQuickLink');
+    if (quickLinkField) {
+        quickLinkField.value = '';
+    }
     document.getElementById('accountInfoRefreshToken').value = '';
     document.getElementById('accountInfoClientId').value = '';
     document.getElementById('accountInfoAuthMode').value = 'auto';
@@ -399,6 +434,10 @@ async function openAccountInfoModal(emailId, event = null) {
         document.getElementById('accountInfoRtExpires').value = formatTokenExpiry(detail.refresh_token_expires_at);
         document.getElementById('accountInfoAccessToken').value = detail.access_token || '未缓存AT（先取件或刷新RT）';
         document.getElementById('accountInfoMailboxPassword').value = detail.mailbox_password || '';
+        const quickLinkField = document.getElementById('accountInfoQuickLink');
+        if (quickLinkField) {
+            quickLinkField.value = detail.quick_link || '';
+        }
         document.getElementById('accountInfoRefreshToken').value = detail.refresh_token || '';
         document.getElementById('accountInfoClientId').value = detail.client_id || '';
         document.getElementById('accountInfoAuthMode').value = detail.auth_mode || 'imap';
@@ -544,6 +583,7 @@ async function loadAccounts(page = 1, resetSearch = false) {
                             <h4>${safeEmail}</h4>
                             <p>状态: ${accountStatusText(account.status)} | 协议: ${escapeHtml((account.auth_mode || 'imap').toUpperCase())}</p>
                             <p class="account-token-meta">AT过期: ${atExpires} | RT过期: ${rtExpires}</p>
+                            ${account.quick_link ? `<p class="account-token-meta">快捷链接: <span class="email-copyable">${escapeHtml(account.quick_link)}</span></p>` : ''}
                             ${tagsHtml}
                         </div>
                     </div>
@@ -556,6 +596,10 @@ async function loadAccounts(page = 1, resetSearch = false) {
                             <span>${pinBtnIcon}</span>
                             ${pinBtnLabel}
                         </button>
+                        ${account.quick_link ? `<button class="btn btn-secondary btn-sm" data-quick-link="${escapeHtml(account.quick_link)}" onclick="copyQuickLinkFromButton(this, event)">
+                            <span>🔗</span>
+                            复制快捷链接
+                        </button>` : ''}
                         <button class="btn btn-secondary btn-sm" data-action="account-info" data-email-id="${safeEmail}">
                             <span>🛠️</span>
                             账户信息
@@ -620,10 +664,21 @@ async function addAccount() {
         });
 
         showSuccess('账户添加成功');
+        const quickLinkBox = document.getElementById('singleImportResult');
+        const quickLinkInput = document.getElementById('singleImportQuickLink');
+        if (quickLinkBox && quickLinkInput) {
+            quickLinkInput.value = response.quick_link || '';
+            quickLinkBox.classList.toggle('hidden', !response.quick_link);
+        }
+        if (response.quick_link) {
+            showSuccess('快捷链接已生成，可直接复制');
+        }
         clearAddAccountForm();
-        showPage('accounts');
-        loadAccounts();
     } catch (error) {
+        const quickLinkBox = document.getElementById('singleImportResult');
+        if (quickLinkBox) {
+            quickLinkBox.classList.add('hidden');
+        }
         showNotification('添加账户失败: ' + error.message, 'error');
     } finally {
         addBtn.disabled = false;
@@ -655,69 +710,53 @@ async function batchAddAccounts() {
     let failCount = 0;
     const results = [];
 
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
+    const invalidLines = [];
+    lines.forEach((line, index) => {
         const parsed = parseBatchAccountLine(line);
-
-        // 更新进度
-        updateBatchProgress(i + 1, lines.length, `处理第 ${i + 1} 个账户...`);
-
         if (!parsed.ok) {
-            failCount++;
-            results.push({
-                email: '格式错误',
-                status: 'error',
-                message: parsed.message
-            });
-            continue;
+            invalidLines.push(index + 1);
         }
-
-        const { email, password, refreshToken, clientId } = parsed;
-
-        try {
-            await apiRequest('/accounts', {
-                method: 'POST',
-                body: JSON.stringify({
-                    email: email,
-                    mailbox_password: password || null,
-                    refresh_token: refreshToken,
-                    client_id: clientId,
-                    auth_mode: batchAuthMode
-                })
-            });
-            successCount++;
-            results.push({
-                email: email,
-                status: 'success',
-                message: '添加成功'
-            });
-        } catch (error) {
-            failCount++;
-            results.push({
-                email: email,
-                status: 'error',
-                message: error.message
-            });
-        }
-
-        // 添加小延迟避免请求过快
-        await new Promise(resolve => setTimeout(resolve, 100));
+    });
+    if (invalidLines.length) {
+        showNotification(`发现 ${invalidLines.length} 行格式错误：第 ${invalidLines.join(', ')} 行`, 'error');
+        batchBtn.disabled = false;
+        batchBtn.innerHTML = '<span>📦</span> 开始批量添加';
+        return;
     }
 
-    // 完成进度
-    updateBatchProgress(lines.length, lines.length, '批量添加完成！');
-
-    // 显示结果
-    showBatchResults(results);
+    updateBatchProgress(0, lines.length, '正在导入...');
+    try {
+        const payload = await apiRequest('/accounts/import', {
+            method: 'POST',
+            body: JSON.stringify({
+                text: batchText,
+                auth_mode: batchAuthMode
+            })
+        });
+        (payload.results || []).forEach((item) => {
+            if (item.ok) {
+                successCount++;
+            } else {
+                failCount++;
+            }
+            results.push({
+                email: item.email_id,
+                status: item.ok ? 'success' : 'error',
+                message: item.message,
+                quick_link: item.quick_link || ''
+            });
+        });
+        updateBatchProgress(lines.length, lines.length, '批量添加完成！');
+        showBatchResults(results, payload.quick_links_text || '');
+    } catch (error) {
+        showNotification('批量导入失败: ' + error.message, 'error');
+        batchBtn.disabled = false;
+        batchBtn.innerHTML = '<span>📦</span> 开始批量添加';
+        return;
+    }
 
     if (successCount > 0) {
         showNotification(`批量添加完成！成功 ${successCount} 个，失败 ${failCount} 个`, 'success');
-        if (failCount === 0) {
-            setTimeout(() => {
-                clearBatchForm();
-                showPage('accounts');
-            }, 3000);
-        }
     } else {
         showNotification('所有账户添加失败，请检查账户信息', 'error');
     }
@@ -743,19 +782,35 @@ function updateBatchProgress(current, total, message) {
     document.getElementById('batchProgressCount').textContent = `${current} / ${total}`;
 }
 
-function showBatchResults(results) {
+function showBatchResults(results, quickLinksText) {
     const resultsContainer = document.getElementById('batchResultsList');
     const successResults = results.filter(r => r.status === 'success');
     const errorResults = results.filter(r => r.status === 'error');
+    const summary = quickLinksText || successResults.map(result => result.quick_link).filter(Boolean).join('\n');
 
     let html = '';
+
+    if (summary) {
+        html += `<div style="margin-bottom: 16px;">
+            <div style="display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-bottom: 8px;">
+                <h5 style="margin: 0;">快捷链接</h5>
+                <button type="button" class="btn btn-secondary btn-sm" id="copyAllQuickLinksBtn">一键复制全部快捷链接</button>
+            </div>
+            <textarea id="batchQuickLinksText" class="form-input form-textarea" rows="4" readonly>${escapeHtml(summary)}</textarea>
+        </div>`;
+    }
 
     if (successResults.length > 0) {
         html += `<div style="margin-bottom: 16px;">
             <h5 style="color: #16a34a; margin-bottom: 8px;">✅ 成功添加 (${successResults.length})</h5>
             <div style="background: #f0fdf4; padding: 12px; border-radius: 6px; border: 1px solid #bbf7d0;">`;
         successResults.forEach(result => {
-            html += `<div style="font-size: 0.875rem; color: #15803d; margin-bottom: 4px;">• ${escapeHtml(result.email)}</div>`;
+            const linkHtml = result.quick_link
+                ? `<div style="margin: 4px 0 8px 16px; word-break: break-all;">${escapeHtml(result.quick_link)}
+                    <button type="button" class="btn btn-secondary btn-sm" data-quick-link="${escapeHtml(result.quick_link)}" onclick="copyQuickLinkFromButton(this, event)">复制</button>
+                   </div>`
+                : '';
+            html += `<div style="font-size: 0.875rem; color: #15803d; margin-bottom: 4px;">• ${escapeHtml(result.email)}</div>${linkHtml}`;
         });
         html += `</div></div>`;
     }
@@ -774,6 +829,10 @@ function showBatchResults(results) {
     }
 
     resultsContainer.innerHTML = html;
+    const copyAllButton = document.getElementById('copyAllQuickLinksBtn');
+    if (copyAllButton) {
+        copyAllButton.addEventListener('click', () => copyTextValue(summary, '已复制全部快捷链接'));
+    }
     document.getElementById('batchResults').classList.remove('hidden');
 }
 

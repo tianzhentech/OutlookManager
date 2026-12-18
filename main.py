@@ -11,12 +11,14 @@ Version: 1.0.0
 import asyncio
 import base64
 import email
+import hmac
 import imaplib
 import json
 import logging
 import os
 import re
 import sqlite3
+import string
 import threading
 import time
 import hashlib
@@ -38,7 +40,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationError
 from psycopg.rows import dict_row
 
 
@@ -105,6 +107,8 @@ SOCKET_TIMEOUT = 15
 # 缓存配置
 CACHE_EXPIRE_TIME = 60  # 缓存过期时间（秒）
 WEB_MAILBOX_SSE_POLL_SECONDS = int(os.getenv("WEB_MAILBOX_SSE_POLL_SECONDS", "5"))
+QUICK_LINK_KEY_LENGTH = 32
+QUICK_LINK_KEY_ALPHABET = string.ascii_letters + string.digits
 
 # 日志配置
 logging.basicConfig(
@@ -221,6 +225,8 @@ class AccountResponse(BaseModel):
     """账户操作响应模型"""
     email_id: str
     message: str
+    key: Optional[str] = None
+    quick_link: Optional[str] = None
 
 
 class AccountInfo(BaseModel):
@@ -232,6 +238,8 @@ class AccountInfo(BaseModel):
     tags: List[str] = Field(default_factory=list)
     access_token_expires_at: Optional[str] = None
     refresh_token_expires_at: Optional[str] = None
+    key: Optional[str] = None
+    quick_link: Optional[str] = None
 
 
 class AccountListResponse(BaseModel):
@@ -255,6 +263,8 @@ class AccountDetailResponse(BaseModel):
     tags: List[str] = Field(default_factory=list)
     access_token_expires_at: Optional[str] = None
     refresh_token_expires_at: Optional[str] = None
+    key: Optional[str] = None
+    quick_link: Optional[str] = None
 
 
 class AccountUpdateRequest(BaseModel):
@@ -309,6 +319,33 @@ class TokenRefreshAllResponse(BaseModel):
     failure_count: int
     message: str
     details: List[str] = Field(default_factory=list)
+
+
+class AccountImportRequest(BaseModel):
+    """单条或批量导入请求。text/lines 使用 邮箱----密码----令牌----客户端ID 格式。"""
+    text: Optional[str] = None
+    lines: Optional[List[str]] = None
+    accounts: Optional[List[AccountCredentials]] = None
+    auth_mode: str = Field(default="auto", pattern="^(auto|imap|graph)$")
+
+
+class AccountImportResult(BaseModel):
+    """单个账户导入结果"""
+    email_id: str
+    ok: bool
+    message: str
+    key: Optional[str] = None
+    quick_link: Optional[str] = None
+
+
+class AccountImportResponse(BaseModel):
+    """导入结果，包含可批量复制的快捷链接"""
+    total: int
+    success_count: int
+    failure_count: int
+    results: List[AccountImportResult]
+    quick_links: List[str] = Field(default_factory=list)
+    quick_links_text: str = ""
 
 # ============================================================================
 # IMAP连接池管理
@@ -1067,6 +1104,161 @@ def quote_identifier(identifier: str) -> str:
     return f'"{identifier}"'
 
 
+def generate_access_key() -> str:
+    """生成 32 位大小写字母与数字组成的快捷取件 key。"""
+    return "".join(secrets.choice(QUICK_LINK_KEY_ALPHABET) for _ in range(QUICK_LINK_KEY_LENGTH))
+
+
+def allocate_unique_access_key(conn: SQLiteConnection | PostgresConnection) -> str:
+    """分配当前库中尚未使用的快捷取件 key。"""
+    for _ in range(10):
+        candidate = generate_access_key()
+        existing = conn.execute(
+            """
+            SELECT email_id
+            FROM accounts
+            WHERE "key" = ?
+            LIMIT 1
+            """,
+            (candidate,)
+        ).fetchone()
+        if not existing:
+            return candidate
+    raise RuntimeError("Unable to allocate a unique account key")
+
+
+def backfill_account_access_keys(conn: SQLiteConnection | PostgresConnection) -> None:
+    """为缺少 key 的旧账号补齐唯一随机令牌，已有 key 保持不变。"""
+    rows = conn.execute(
+        """
+        SELECT email_id
+        FROM accounts
+        WHERE "key" IS NULL OR TRIM("key") = ''
+        """
+    ).fetchall()
+    for row in rows:
+        access_key = allocate_unique_access_key(conn)
+        conn.execute(
+            """
+            UPDATE accounts
+            SET "key" = ?
+            WHERE email_id = ? AND ("key" IS NULL OR TRIM("key") = '')
+            """,
+            (access_key, row["email_id"])
+        )
+
+
+def sanitize_forwarded_host(value: str) -> str:
+    host = (value or "").strip()
+    if not host or re.search(r"[\s/\\@]", host):
+        return ""
+    return host
+
+
+def resolve_public_origin(request: Optional[Request]) -> str:
+    """按反代头或当前请求生成站点 origin。"""
+    if request is None:
+        return ""
+
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    forwarded_host = sanitize_forwarded_host((request.headers.get("x-forwarded-host") or "").split(",")[0])
+    if forwarded_proto in {"http", "https"}:
+        proto = forwarded_proto
+    else:
+        proto = request.url.scheme or "http"
+
+    host = forwarded_host or sanitize_forwarded_host(request.headers.get("host") or "") or request.url.netloc
+    if not host:
+        return ""
+    return f"{proto}://{host}".rstrip("/")
+
+
+def build_quick_link(access_key: Optional[str], mailbox_password: Optional[str], origin: str = "") -> Optional[str]:
+    """生成 /key=<key>?MailPWD=<url-encoded-password> 快捷链接。"""
+    key = (access_key or "").strip()
+    password = mailbox_password if mailbox_password is not None else ""
+    if not key or not str(password).strip():
+        return None
+
+    path = f"/key={key}?MailPWD={quote(str(password), safe='')}"
+    normalized_origin = (origin or "").rstrip("/")
+    if normalized_origin:
+        return f"{normalized_origin}{path}"
+    return path
+
+
+def get_stored_quick_link(email_id: str, origin: str = "") -> tuple[Optional[str], Optional[str]]:
+    """读取账号已持久化的 key 和快捷链接。"""
+    normalized_email = normalize_email(email_id)
+    if not normalized_email:
+        return None, None
+
+    try:
+        with get_db_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT "key" AS access_key, mailbox_password
+                FROM accounts
+                WHERE email_id = ?
+                LIMIT 1
+                """,
+                (normalized_email,)
+            ).fetchone()
+    except Exception as exc:
+        logger.error(f"Failed to load quick link for {normalized_email}: {exc}")
+        return None, None
+
+    if not row:
+        return None, None
+
+    access_key = str(row["access_key"] or "").strip() or None
+    return access_key, build_quick_link(access_key, row["mailbox_password"], origin)
+
+
+def parse_import_account_line(line: str) -> Dict[str, Any]:
+    """解析 邮箱----密码----刷新令牌----客户端ID，并兼容后两项互换。"""
+    parts = [part.strip() for part in (line or "").split("----")]
+    if len(parts) != 4 or any(not part for part in parts):
+        return {
+            "ok": False,
+            "message": "格式错误：应为 邮箱----密码----刷新令牌----客户端ID 或 邮箱----密码----客户端ID----刷新令牌",
+        }
+
+    email_value, password, third, fourth = parts
+    refresh_token = third
+    client_id = fourth
+    line_format = "refresh-client"
+    guid_pattern = re.compile(
+        r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )
+
+    def looks_like_refresh_token(value: str) -> bool:
+        return value.startswith("M.") or len(value) > 40
+
+    third_is_guid = bool(guid_pattern.match(third))
+    fourth_is_guid = bool(guid_pattern.match(fourth))
+    if third_is_guid and not fourth_is_guid:
+        client_id = third
+        refresh_token = fourth
+        line_format = "client-refresh"
+    elif not third_is_guid and fourth_is_guid:
+        refresh_token = third
+        client_id = fourth
+    elif not looks_like_refresh_token(third) and looks_like_refresh_token(fourth):
+        client_id = third
+        refresh_token = fourth
+        line_format = "client-refresh"
+
+    return {
+        "ok": True,
+        "email": email_value,
+        "password": password,
+        "refresh_token": refresh_token,
+        "client_id": client_id,
+        "format": line_format,
+    }
+
+
 def ensure_table_column(conn: SQLiteConnection | PostgresConnection, table_name: str, column_name: str, column_sql: str) -> None:
     table_identifier = quote_identifier(table_name)
     column_identifier = quote_identifier(column_name)
@@ -1200,6 +1392,7 @@ def init_account_db() -> None:
                     access_token_expires_at BIGINT,
                     refresh_token_expires_at BIGINT,
                     token_last_refreshed_at BIGINT,
+                    "key" TEXT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
@@ -1208,6 +1401,7 @@ def init_account_db() -> None:
             ensure_table_column(conn, "accounts", "access_token_expires_at", "BIGINT")
             ensure_table_column(conn, "accounts", "refresh_token_expires_at", "BIGINT")
             ensure_table_column(conn, "accounts", "token_last_refreshed_at", "BIGINT")
+            ensure_table_column(conn, "accounts", "key", "TEXT")
 
             conn.execute(
                 """
@@ -1287,6 +1481,13 @@ def init_account_db() -> None:
                 WHERE refresh_token_expires_at IS NULL OR refresh_token_expires_at <= 0
                 """,
                 (default_rt_expires_at,)
+            )
+            backfill_account_access_keys(conn)
+            conn.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_quick_key
+                ON accounts ("key")
+                """
             )
 
             conn.execute(
@@ -1988,7 +2189,8 @@ async def save_account_credentials(
             existing = conn.execute(
                 """
                 SELECT mailbox_password, refresh_token, client_id, auth_mode,
-                       access_token_expires_at, refresh_token_expires_at, token_last_refreshed_at
+                       access_token_expires_at, refresh_token_expires_at, token_last_refreshed_at,
+                       "key" AS access_key
                 FROM accounts
                 WHERE email_id = ?
                 LIMIT 1
@@ -2009,12 +2211,17 @@ async def save_account_credentials(
             else:
                 refresh_token_expires_at = default_rt_expires_at
 
+            access_key = str(existing["access_key"]).strip() if existing and existing["access_key"] else ""
+            if not access_key:
+                access_key = allocate_unique_access_key(conn)
+
             if existing:
                 conn.execute(
                     """
                     UPDATE accounts
                     SET mailbox_password = ?, refresh_token = ?, client_id = ?, auth_mode = ?, tags = ?,
                         access_token_expires_at = ?, refresh_token_expires_at = ?, token_last_refreshed_at = ?,
+                        "key" = ?,
                         updated_at = datetime('now')
                     WHERE email_id = ?
                     """,
@@ -2027,6 +2234,7 @@ async def save_account_credentials(
                         access_token_expires_at,
                         refresh_token_expires_at,
                         token_last_refreshed_at,
+                        access_key,
                         normalized_email
                     )
                 )
@@ -2035,8 +2243,8 @@ async def save_account_credentials(
                     """
                     INSERT INTO accounts (
                         email_id, mailbox_password, refresh_token, client_id, auth_mode, tags,
-                        access_token_expires_at, refresh_token_expires_at, token_last_refreshed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        access_token_expires_at, refresh_token_expires_at, token_last_refreshed_at, "key"
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         normalized_email,
@@ -2047,7 +2255,8 @@ async def save_account_credentials(
                         tags_json,
                         access_token_expires_at,
                         refresh_token_expires_at,
-                        token_last_refreshed_at
+                        token_last_refreshed_at,
+                        access_key
                     )
                 )
             conn.commit()
@@ -2074,7 +2283,8 @@ async def get_all_accounts(
     page: int = 1, 
     page_size: int = 10, 
     email_search: Optional[str] = None,
-    tag_search: Optional[str] = None
+    tag_search: Optional[str] = None,
+    origin: str = ""
 ) -> AccountListResponse:
     """获取所有已加载的邮箱账户列表，支持分页和搜索"""
     try:
@@ -2101,7 +2311,7 @@ async def get_all_accounts(
             rows = conn.execute(
                 f"""
                 SELECT email_id, mailbox_password, refresh_token, client_id, auth_mode, tags,
-                       access_token_expires_at, refresh_token_expires_at
+                       access_token_expires_at, refresh_token_expires_at, "key" AS access_key
                 FROM accounts
                 WHERE {where_sql}
                 ORDER BY updated_at DESC
@@ -2123,6 +2333,7 @@ async def get_all_accounts(
                 now_ts=now_ts
             )
 
+            access_key = str(row["access_key"] or "").strip() or None
             paginated_accounts.append(
                 AccountInfo(
                     email_id=row["email_id"],
@@ -2131,7 +2342,9 @@ async def get_all_accounts(
                     status=status,
                     tags=parse_tags(row["tags"]),
                     access_token_expires_at=datetime_to_utc_iso(safe_int(row["access_token_expires_at"])),
-                    refresh_token_expires_at=datetime_to_utc_iso(rt_expires_at)
+                    refresh_token_expires_at=datetime_to_utc_iso(rt_expires_at),
+                    key=access_key,
+                    quick_link=build_quick_link(access_key, row["mailbox_password"], origin)
                 )
             )
 
@@ -2148,7 +2361,7 @@ async def get_all_accounts(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-async def get_account_detail(email_id: str) -> AccountDetailResponse:
+async def get_account_detail(email_id: str, origin: str = "") -> AccountDetailResponse:
     """获取单个账户的完整可编辑信息。"""
     normalized_email = normalize_email(email_id)
     if not normalized_email:
@@ -2159,7 +2372,7 @@ async def get_account_detail(email_id: str) -> AccountDetailResponse:
             row = conn.execute(
                 """
                 SELECT email_id, mailbox_password, refresh_token, client_id, auth_mode, tags,
-                       access_token_expires_at, refresh_token_expires_at
+                       access_token_expires_at, refresh_token_expires_at, "key" AS access_key
                 FROM accounts
                 WHERE email_id = ?
                 LIMIT 1
@@ -2182,6 +2395,7 @@ async def get_account_detail(email_id: str) -> AccountDetailResponse:
     )
     cached_access_token, _ = get_cached_access_token(normalized_email, normalized_mode)
 
+    access_key = str(row["access_key"] or "").strip() or None
     return AccountDetailResponse(
         email_id=row["email_id"],
         mailbox_password=row["mailbox_password"] or None,
@@ -2192,7 +2406,9 @@ async def get_account_detail(email_id: str) -> AccountDetailResponse:
         status=status,
         tags=parse_tags(row["tags"]),
         access_token_expires_at=datetime_to_utc_iso(safe_int(row["access_token_expires_at"])),
-        refresh_token_expires_at=datetime_to_utc_iso(rt_expires_at)
+        refresh_token_expires_at=datetime_to_utc_iso(rt_expires_at),
+        key=access_key,
+        quick_link=build_quick_link(access_key, row["mailbox_password"], origin)
     )
 
 
@@ -2537,7 +2753,8 @@ async def resolve_account_auth_mode(credentials: AccountCredentials) -> str:
     自动解析账户认证模式。
     auto模式下优先尝试IMAP，失败后回退Graph。
     """
-    _, used_mode, _ = await acquire_access_token_with_mode(credentials, credentials.auth_mode)
+    _, used_mode, token_payload = await acquire_access_token_with_mode(credentials, credentials.auth_mode)
+    object.__setattr__(credentials, "_token_payload", token_payload)
     return used_mode
 
 
@@ -3196,19 +3413,26 @@ async def admin_auth_middleware(request: Request, call_next):
 
 @app.get("/accounts", response_model=AccountListResponse)
 async def get_accounts(
+    http_request: Request,
     page: int = Query(1, ge=1, description="页码，从1开始"),
     page_size: int = Query(10, ge=1, le=100, description="每页数量，范围1-100"),
     email_search: Optional[str] = Query(None, description="邮箱账号模糊搜索"),
     tag_search: Optional[str] = Query(None, description="标签模糊搜索")
 ):
     """获取所有已加载的邮箱账户列表，支持分页和搜索"""
-    return await get_all_accounts(page, page_size, email_search, tag_search)
+    return await get_all_accounts(
+        page,
+        page_size,
+        email_search,
+        tag_search,
+        origin=resolve_public_origin(http_request)
+    )
 
 
 @app.get("/accounts/{email_id}", response_model=AccountDetailResponse)
-async def get_account(email_id: str):
+async def get_account(email_id: str, http_request: Request):
     """获取单个账户完整信息。"""
-    return await get_account_detail(email_id)
+    return await get_account_detail(email_id, origin=resolve_public_origin(http_request))
 
 
 @app.put("/accounts/{email_id}", response_model=AccountResponse)
@@ -3254,32 +3478,142 @@ async def refresh_all_rt_tokens():
     return result
 
 
+async def register_account_record(credentials: AccountCredentials, origin: str = "") -> AccountImportResult:
+    """校验并保存一个账户，返回持久化后的快捷链接。"""
+    normalized_email = normalize_email(str(credentials.email))
+    resolved_mode = await resolve_account_auth_mode(credentials)
+    credentials.auth_mode = resolved_mode
+    await save_account_credentials(normalized_email, credentials)
+
+    token_payload = getattr(credentials, "_token_payload", None)
+    if isinstance(token_payload, dict) and token_payload.get("access_token"):
+        persist_acquired_token(
+            credentials,
+            resolved_mode,
+            token_payload,
+            extend_refresh_expires_at=True,
+        )
+    else:
+        try:
+            await refresh_account_tokens_by_email(
+                email_id=normalized_email,
+                extend_refresh_expires_at=True,
+                preferred_mode=resolved_mode
+            )
+        except Exception as refresh_error:
+            logger.warning(f"Account token metadata initialization failed for {normalized_email}: {refresh_error}")
+
+    access_key, quick_link = get_stored_quick_link(normalized_email, origin)
+    message = f"Account verified and saved successfully. mode={resolved_mode}"
+    if not quick_link:
+        message += " 未设置邮箱密码，未生成快捷链接。"
+    return AccountImportResult(
+        email_id=normalized_email,
+        ok=True,
+        message=message,
+        key=access_key,
+        quick_link=quick_link
+    )
+
+
+def account_import_result_to_response(result: AccountImportResult) -> AccountResponse:
+    return AccountResponse(
+        email_id=result.email_id,
+        message=result.message,
+        key=result.key,
+        quick_link=result.quick_link
+    )
+
+
+def iter_import_credentials(payload: AccountImportRequest) -> List[tuple[str, Optional[AccountCredentials], str]]:
+    """展开单条或批量导入请求。每项为 (email_hint, credentials_or_none, error_message)。"""
+    prepared: List[tuple[str, Optional[AccountCredentials], str]] = []
+    if payload.accounts:
+        for item in payload.accounts:
+            prepared.append((str(item.email), item, ""))
+        return prepared
+
+    raw_lines = payload.lines if payload.lines is not None else (payload.text or "").splitlines()
+    for raw_line in raw_lines:
+        line = raw_line.strip()
+        if not line:
+            continue
+        parsed = parse_import_account_line(line)
+        if not parsed["ok"]:
+            prepared.append(("", None, parsed["message"]))
+            continue
+        try:
+            credentials = AccountCredentials(
+                email=parsed["email"],
+                mailbox_password=parsed["password"],
+                refresh_token=parsed["refresh_token"],
+                client_id=parsed["client_id"],
+                auth_mode=normalize_auth_mode(payload.auth_mode, default="auto")
+            )
+        except ValidationError:
+            prepared.append((parsed["email"], None, f"邮箱格式无效：{parsed['email']}"))
+            continue
+        prepared.append((str(credentials.email), credentials, ""))
+    return prepared
+
+
+@app.post("/accounts/import", response_model=AccountImportResponse)
+async def import_accounts(payload: AccountImportRequest, http_request: Request):
+    """单条或批量导入账户，并在结果中直接返回每个成功账号的快捷链接。"""
+    prepared = iter_import_credentials(payload)
+    if not prepared:
+        raise HTTPException(status_code=400, detail="请提供要导入的账户")
+
+    origin = resolve_public_origin(http_request)
+    results: List[AccountImportResult] = []
+    for email_hint, credentials, error_message in prepared:
+        if credentials is None:
+            results.append(
+                AccountImportResult(
+                    email_id=email_hint or "格式错误",
+                    ok=False,
+                    message=error_message or "账户格式无效"
+                )
+            )
+            continue
+        try:
+            results.append(await register_account_record(credentials, origin))
+        except HTTPException as exc:
+            results.append(
+                AccountImportResult(
+                    email_id=normalize_email(str(credentials.email)) or str(credentials.email),
+                    ok=False,
+                    message=str(exc.detail)
+                )
+            )
+        except Exception as exc:
+            logger.error(f"Error importing account {credentials.email}: {exc}")
+            results.append(
+                AccountImportResult(
+                    email_id=normalize_email(str(credentials.email)) or str(credentials.email),
+                    ok=False,
+                    message="Account registration failed"
+                )
+            )
+
+    quick_links = [item.quick_link for item in results if item.ok and item.quick_link]
+    success_count = sum(1 for item in results if item.ok)
+    return AccountImportResponse(
+        total=len(results),
+        success_count=success_count,
+        failure_count=len(results) - success_count,
+        results=results,
+        quick_links=quick_links,
+        quick_links_text="\n".join(quick_links)
+    )
+
+
 @app.post("/accounts", response_model=AccountResponse)
-async def register_account(credentials: AccountCredentials):
+async def register_account(credentials: AccountCredentials, http_request: Request):
     """注册或更新邮箱账户"""
     try:
-        # 验证凭证。成功响应里的新 Refresh Token 会写回 credentials，不能再拿旧 RT 刷第二次。
-        lock = get_access_token_refresh_lock(str(credentials.email))
-        async with lock:
-            _access_token, resolved_mode, token_payload = await acquire_access_token_with_mode(
-                credentials,
-                credentials.auth_mode,
-            )
-            credentials.auth_mode = resolved_mode
-
-            await save_account_credentials(credentials.email, credentials)
-            persist_acquired_token(
-                credentials,
-                resolved_mode,
-                token_payload,
-                extend_refresh_expires_at=True,
-            )
-
-        return AccountResponse(
-            email_id=credentials.email,
-            message=f"Account verified and saved successfully. mode={resolved_mode}"
-        )
-
+        result = await register_account_record(credentials, resolve_public_origin(http_request))
+        return account_import_result_to_response(result)
     except HTTPException:
         raise
     except Exception as e:
@@ -3484,11 +3818,20 @@ def serve_react_frontend_index() -> FileResponse:
     raise HTTPException(status_code=500, detail="React frontend build not found. Run npm run frontend:build first.")
 
 
-def render_web_mailbox_not_found_page(email_id: str, detail: str, status_code: int = 404) -> HTMLResponse:
-    """Web快速取件账户未找到页面。"""
+def render_web_mailbox_not_found_page(
+    email_id: str,
+    detail: str,
+    status_code: int = 404,
+    title: str = "未找到邮箱",
+    headline: str = "没有匹配到可以打开的邮箱账户。",
+) -> HTMLResponse:
+    """Web快速取件账户未找到或快捷链接校验失败页面。"""
     lookup_email = normalize_web_lookup_email(email_id) if email_id else ""
-    safe_email = escape(lookup_email or "未知邮箱")
+    safe_email = escape(lookup_email) if lookup_email else ""
     safe_detail = escape(detail or "未找到对应的邮箱账户，或邮箱密码不匹配。")
+    safe_title = escape(title or "未找到邮箱")
+    safe_headline = escape(headline or "没有匹配到可以打开的邮箱账户。")
+    email_block = f'<div class="auth-tip">匹配邮箱：{safe_email}</div>' if safe_email else ""
 
     html_content = f"""
 <!DOCTYPE html>
@@ -3496,7 +3839,7 @@ def render_web_mailbox_not_found_page(email_id: str, detail: str, status_code: i
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>邮箱未找到</title>
+  <title>{safe_title}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -3513,8 +3856,8 @@ def render_web_mailbox_not_found_page(email_id: str, detail: str, status_code: i
       <p>当前链接没有匹配到后台已添加的 Outlook 邮箱账户。请检查邮箱地址、邮箱密码，或先在后台添加账户。</p>
       <div class="auth-metrics">
         <div>
-          <strong>404</strong>
-          <span>未找到</span>
+          <strong>{status_code}</strong>
+          <span>无法打开</span>
         </div>
         <div>
           <strong>Alias</strong>
@@ -3532,8 +3875,8 @@ def render_web_mailbox_not_found_page(email_id: str, detail: str, status_code: i
           <div class="auth-card-header">
             <span class="auth-card-icon auth-card-icon-error">!</span>
             <div>
-              <h2>未找到邮箱</h2>
-              <p>没有匹配到可以打开的邮箱账户。</p>
+              <h2>{safe_title}</h2>
+              <p>{safe_headline}</p>
             </div>
           </div>
           <div class="ant-alert ant-alert-error auth-error" role="alert">
@@ -3542,9 +3885,7 @@ def render_web_mailbox_not_found_page(email_id: str, detail: str, status_code: i
               <div class="ant-alert-message">{safe_detail}</div>
             </div>
           </div>
-          <div class="auth-tip">
-            匹配邮箱：{safe_email}
-          </div>
+          {email_block}
           <a class="ant-btn ant-btn-primary auth-submit auth-link-button" href="/">
             返回邮箱登录
           </a>
@@ -3559,13 +3900,13 @@ def render_web_mailbox_not_found_page(email_id: str, detail: str, status_code: i
 
 
 @app.post("/web-login/validate")
-async def validate_web_login(request: WebLoginValidationRequest):
+async def validate_web_login(payload: WebLoginValidationRequest, http_request: Request):
     """邮箱快速取件登录前校验。"""
     credentials = get_account_credentials_by_email_and_password(
-        str(request.email),
-        request.mailbox_password
+        str(payload.email),
+        payload.mailbox_password
     )
-    lookup_email = normalize_web_lookup_email(str(request.email))
+    lookup_email = normalize_web_lookup_email(str(payload.email))
 
     if not credentials:
         return JSONResponse(
@@ -3577,9 +3918,12 @@ async def validate_web_login(request: WebLoginValidationRequest):
             }
         )
 
+    access_key, quick_link = get_stored_quick_link(str(credentials.email), resolve_public_origin(http_request))
     return {
         "ok": True,
         "email_id": str(credentials.email),
+        "key": access_key,
+        "quick_link": quick_link,
         "detail": "邮箱匹配成功。"
     }
 
@@ -3635,15 +3979,15 @@ async def web_mailbox_messages(
     )
 
 
-@app.get("/web/{credential_path}/events")
-async def web_mailbox_events(
+def build_mailbox_event_response(
     request: Request,
-    credential_path: str,
-    folder: str = Query("all", pattern="^(inbox|junk|all)$"),
-    page_size: int = Query(20, ge=1, le=100)
-):
+    source_type: str,
+    mailbox_email: str,
+    credentials: AccountCredentials,
+    folder: str,
+    page_size: int,
+) -> StreamingResponse:
     """Web邮箱实时事件流：每5秒轮询一次，仅在发现新邮件时推送事件。"""
-    source_type, mailbox_email, credentials, _ = await resolve_web_mailbox_source(credential_path)
     probe_page_size = max(1, min(20, page_size))
     poll_interval_seconds = max(1, WEB_MAILBOX_SSE_POLL_SECONDS)
 
@@ -3734,6 +4078,25 @@ async def web_mailbox_events(
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers=headers)
 
 
+@app.get("/web/{credential_path}/events")
+async def web_mailbox_events(
+    request: Request,
+    credential_path: str,
+    folder: str = Query("all", pattern="^(inbox|junk|all)$"),
+    page_size: int = Query(20, ge=1, le=100)
+):
+    """Web邮箱实时事件流。"""
+    source_type, mailbox_email, credentials, _ = await resolve_web_mailbox_source(credential_path)
+    return build_mailbox_event_response(
+        request,
+        source_type,
+        mailbox_email,
+        credentials,
+        folder,
+        page_size
+    )
+
+
 @app.get("/web/{credential_path}/message/{message_id:path}", response_model=EmailDetailsResponse)
 async def web_mailbox_message_detail(credential_path: str, message_id: str):
     """Web快速查看邮件详情数据。"""
@@ -3762,9 +4125,146 @@ async def web_mailbox_detail(credential_path: str, message_id: str):
     return serve_react_frontend_index()
 
 
+def resolve_quick_link_account(access_key: str, mailbox_password: Optional[str]) -> AccountCredentials:
+    """按 /key=<key>?MailPWD=<邮箱密码> 校验并返回账户凭证。"""
+    normalized_key = (access_key or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9]{8,128}", normalized_key):
+        raise HTTPException(status_code=400, detail="快捷链接无效：key 格式不正确。")
+
+    if mailbox_password is None or not str(mailbox_password).strip():
+        raise HTTPException(status_code=400, detail="缺少邮箱密码参数 MailPWD。")
+
+    try:
+        with get_db_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT email_id, mailbox_password, refresh_token, client_id, auth_mode, tags
+                FROM accounts
+                WHERE "key" = ?
+                LIMIT 1
+                """,
+                (normalized_key,)
+            ).fetchone()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error(f"Failed to query account by quick link key: {exc}")
+        raise HTTPException(status_code=500, detail="快捷链接校验失败。")
+
+    if not row:
+        raise HTTPException(status_code=404, detail="快捷链接无效：未找到对应的取件 key。")
+
+    stored_password = str(row["mailbox_password"] or "")
+    if not stored_password.strip():
+        raise HTTPException(status_code=401, detail="该账号未设置邮箱密码，无法使用快捷链接。")
+
+    provided_password = str(mailbox_password).strip()
+    if not hmac.compare_digest(stored_password.strip().encode("utf-8"), provided_password.encode("utf-8")):
+        raise HTTPException(status_code=401, detail="邮箱密码不正确：MailPWD 与该账号不匹配。")
+
+    return row_to_credentials(row)
+
+
+def quick_link_error_response(exc: HTTPException) -> HTMLResponse:
+    status_code = exc.status_code if exc.status_code in {400, 401, 404} else 400
+    if status_code == 401:
+        title = "邮箱密码不匹配"
+    elif status_code == 404:
+        title = "未找到取件账号"
+    else:
+        title = "快捷链接参数有误"
+    return render_web_mailbox_not_found_page(
+        email_id="",
+        detail=str(exc.detail),
+        status_code=status_code,
+        title=title,
+        headline="请确认快捷链接中的 key 与 MailPWD 是否与后台账号一致。旧版 /web/{邮箱----邮箱密码} 链接仍然可用。"
+    )
+
+
+def web_mailbox_list_response(credentials: AccountCredentials, email_response: EmailListResponse) -> WebMailboxListResponse:
+    return WebMailboxListResponse(
+        **email_response.model_dump(),
+        source_type="outlook",
+        auth_mode=normalize_auth_mode(credentials.auth_mode)
+    )
+
+
+@app.get("/key={access_key}", response_class=HTMLResponse)
+async def quick_link_mailbox(access_key: str, request: Request):
+    """
+    快捷取件页面。
+    访问路径示例：/key=<随机key>?MailPWD=<邮箱密码>
+    """
+    try:
+        resolve_quick_link_account(access_key, request.query_params.get("MailPWD"))
+    except HTTPException as exc:
+        return quick_link_error_response(exc)
+    return serve_react_frontend_index()
+
+
+@app.get("/key={access_key}/messages", response_model=WebMailboxListResponse)
+async def quick_link_mailbox_messages(
+    access_key: str,
+    request: Request,
+    folder: str = Query("all", pattern="^(inbox|junk|all)$"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    refresh: bool = Query(False)
+):
+    """快捷链接邮件列表。"""
+    credentials = resolve_quick_link_account(access_key, request.query_params.get("MailPWD"))
+    email_response = await fetch_web_mailbox_email_response(
+        source_type="outlook",
+        mailbox_email=str(credentials.email),
+        credentials=credentials,
+        folder=folder,
+        page=page,
+        page_size=page_size,
+        force_refresh=refresh
+    )
+    return web_mailbox_list_response(credentials, email_response)
+
+
+@app.get("/key={access_key}/events")
+async def quick_link_mailbox_events(
+    request: Request,
+    access_key: str,
+    folder: str = Query("all", pattern="^(inbox|junk|all)$"),
+    page_size: int = Query(20, ge=1, le=100)
+):
+    """快捷链接邮件实时事件流。"""
+    credentials = resolve_quick_link_account(access_key, request.query_params.get("MailPWD"))
+    return build_mailbox_event_response(
+        request,
+        "outlook",
+        str(credentials.email),
+        credentials,
+        folder,
+        page_size
+    )
+
+
+@app.get("/key={access_key}/message/{message_id:path}", response_model=EmailDetailsResponse)
+async def quick_link_message_detail(access_key: str, message_id: str, request: Request):
+    """快捷链接邮件详情。"""
+    credentials = resolve_quick_link_account(access_key, request.query_params.get("MailPWD"))
+    return await get_email_details(credentials, message_id)
+
+
+@app.get("/key={access_key}/detail/{message_id:path}", response_class=HTMLResponse)
+async def quick_link_detail_page(access_key: str, message_id: str, request: Request):
+    """快捷链接邮件详情页。message_id 由前端路由使用。"""
+    try:
+        resolve_quick_link_account(access_key, request.query_params.get("MailPWD"))
+    except HTTPException as exc:
+        return quick_link_error_response(exc)
+    return serve_react_frontend_index()
+
+
 @app.get("/", response_class=HTMLResponse)
 async def root():
-    """根路径 - 邮箱密码登录并跳转到 /web/{邮箱----密码}"""
+    """根路径 - 邮箱密码登录并跳转到快捷取件链接"""
     html_content = """
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -3785,7 +4285,7 @@ async def root():
         <span>Inbox Quick View</span>
       </div>
       <h1>邮箱快速查看</h1>
-      <p>输入已在后台添加的 Outlook 邮箱和邮箱密码后，直接进入网页邮件列表。也可以直接访问 /web/{邮箱----邮箱密码}。</p>
+      <p>输入已在后台添加的 Outlook 邮箱和邮箱密码后，直接进入网页邮件列表。也可以直接访问 /key=&lt;key&gt;?MailPWD=&lt;邮箱密码&gt;，旧版 /web/{邮箱----邮箱密码} 仍然可用。</p>
       <div class="auth-metrics">
         <div>
           <strong>Inbox</strong>
@@ -3832,7 +4332,7 @@ async def root():
               <span id="webLoginSubmitText">登录并查看邮件</span>
             </button>
           </form>
-          <div class="auth-tip" id="tip">目标路径：/web/{邮箱----邮箱密码}</div>
+          <div class="auth-tip" id="tip">目标路径：/key=&lt;key&gt;?MailPWD=&lt;邮箱密码&gt;</div>
         </div>
       </div>
     </main>
@@ -3906,6 +4406,12 @@ async def root():
         if (!response.ok || !payload.ok) {
           const detail = typeof payload.detail === "string" ? payload.detail : "请输入正确的邮箱地址和邮箱密码。";
           showLoginError(detail);
+          return;
+        }
+
+        if (payload.quick_link) {
+          tip.textContent = `目标路径：${payload.quick_link}`;
+          window.location.href = payload.quick_link;
           return;
         }
 
@@ -3992,6 +4498,8 @@ async def api_status():
         "endpoints": {
             "get_accounts": "GET /accounts",
             "register_account": "POST /accounts",
+            "import_accounts": "POST /accounts/import",
+            "quick_link": "GET /key={key}?MailPWD={mailbox_password}",
             "get_account": "GET /accounts/{email_id}",
             "update_account": "PUT /accounts/{email_id}",
             "get_token_refresh_settings": "GET /token-refresh/settings",
