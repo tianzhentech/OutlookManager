@@ -204,9 +204,9 @@
 
                             <div class="form-group">
                                 <label class="form-label">邮箱密码 (mailbox_password，可选)</label>
-                                <input type="text" id="mailboxPassword" class="form-input" placeholder="用于 /web/邮箱----邮箱密码 快速取件">
+                                <input type="text" id="mailboxPassword" class="form-input" placeholder="用于生成 /key=<key>?MailPWD=<邮箱密码>">
                                 <p class="text-xs" style="color: #64748b; margin-top: 4px;">
-                                    如果填写，该账户可通过 /web/{邮箱----邮箱密码} 直接打开邮件列表
+                                    如果填写，导入成功后会返回 /key=&lt;key&gt;?MailPWD=&lt;邮箱密码&gt;。旧版 /web/{邮箱----邮箱密码} 仍然可用
                                 </p>
                             </div>
 
@@ -225,6 +225,14 @@
                             <div class="form-group">
                                 <label for="accountTags">标签 (可选，用逗号分隔)</label>
                                 <input type="text" id="accountTags" class="form-control" placeholder="工作,个人,重要">
+                            </div>
+
+                            <div id="singleImportResult" class="hidden" style="margin-top: 16px;">
+                                <label class="form-label" for="singleImportQuickLink">快捷取件链接</label>
+                                <input id="singleImportQuickLink" class="form-input" type="text" readonly>
+                                <div class="flex gap-3" style="margin-top: 8px;">
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="copyTextValue(document.getElementById('singleImportQuickLink').value, '快捷链接已复制')">复制快捷链接</button>
+                                </div>
                             </div>
 
                             <div class="flex gap-3">
@@ -591,7 +599,12 @@ example3@outlook.com----password3----refresh_token3----client_id3"></textarea>
                 </div>
                 <div class="form-group">
                     <label for="accountInfoMailboxPassword">邮箱密码 (mailbox_password，可选)</label>
-                    <input id="accountInfoMailboxPassword" class="form-control" type="text" placeholder="用于 /web/邮箱----邮箱密码 快速取件">
+                    <input id="accountInfoMailboxPassword" class="form-control" type="text" placeholder="用于生成 /key=<key>?MailPWD=<邮箱密码>">
+                </div>
+                <div class="form-group">
+                    <label for="accountInfoQuickLink">快捷取件链接</label>
+                    <input id="accountInfoQuickLink" class="form-control" type="text" readonly placeholder="导入或保存邮箱密码后显示">
+                    <button type="button" class="btn btn-secondary btn-sm" style="margin-top: 8px;" onclick="copyTextValue(document.getElementById('accountInfoQuickLink').value, '快捷链接已复制')">复制快捷链接</button>
                 </div>
                 <div class="form-group">
                     <label for="accountInfoTags">标签（逗号分隔）</label>

@@ -14,6 +14,7 @@ export default defineConfig({
       '/token-refresh': backendTarget,
       '/cache': backendTarget,
       '/web': backendTarget,
+      '/key=': backendTarget,
       '/api': backendTarget,
       '/openapi.json': backendTarget,
       '/admin': backendTarget,
