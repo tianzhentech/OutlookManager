@@ -11,7 +11,8 @@ import { WebMailboxApp } from './WebMailboxApp.jsx';
 
 dayjs.locale('zh-cn');
 
-const RootApp = window.location.pathname.startsWith('/web/') ? WebMailboxApp : AdminApp;
+const mailboxPath = window.location.pathname;
+const RootApp = mailboxPath.startsWith('/web/') || mailboxPath.startsWith('/key=') ? WebMailboxApp : AdminApp;
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
