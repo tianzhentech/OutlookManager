@@ -17,7 +17,6 @@ import json
 import logging
 import os
 import re
-import socket
 import sqlite3
 import string
 import threading
@@ -27,7 +26,6 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from html import escape
-from itertools import groupby
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
@@ -389,14 +387,10 @@ class IMAPConnectionPool:
             Exception: 连接创建失败
         """
         try:
-            # 设置全局socket超时
-            socket.setdefaulttimeout(SOCKET_TIMEOUT)
-
-            # 创建SSL IMAP连接
-            imap_client = imaplib.IMAP4_SSL(IMAP_SERVER, IMAP_PORT)
-
-            # 设置连接超时
-            imap_client.sock.settimeout(CONNECTION_TIMEOUT)
+            # 只给这一条 IMAP 连接设置超时，避免改全局 socket 超时影响数据库和 Redis。
+            imap_client = imaplib.IMAP4_SSL(IMAP_SERVER, IMAP_PORT, timeout=SOCKET_TIMEOUT)
+            if imap_client.sock:
+                imap_client.sock.settimeout(CONNECTION_TIMEOUT)
 
             # XOAUTH2认证
             auth_string = f"user={email}\x01auth=Bearer {access_token}\x01\x01".encode('utf-8')
@@ -409,57 +403,83 @@ class IMAPConnectionPool:
             logger.error(f"Failed to create IMAP connection for {email}: {e}")
             raise
 
+    def _discard_connection(self, connection: imaplib.IMAP4_SSL) -> None:
+        """关闭无法复用的连接，避免套接字泄漏。"""
+        try:
+            connection.logout()
+        except Exception:
+            try:
+                connection.shutdown()
+            except Exception:
+                pass
+
+    def _ensure_bucket(self, email: str) -> Queue:
+        if email not in self.connections:
+            self.connections[email] = Queue(maxsize=self.max_connections)
+            self.connection_count[email] = 0
+        return self.connections[email]
+
+    def _take_live_connection(self, email: str) -> Optional[imaplib.IMAP4_SSL]:
+        """在持锁时取出一条仍可用的连接。失效连接会减计数并关闭。"""
+        connection_queue = self.connections.get(email)
+        if connection_queue is None:
+            return None
+        while True:
+            try:
+                connection = connection_queue.get_nowait()
+            except Empty:
+                return None
+            try:
+                connection.noop()
+                return connection
+            except Exception:
+                self.connection_count[email] = max(0, self.connection_count.get(email, 1) - 1)
+                self._discard_connection(connection)
+
     def get_connection(self, email: str, access_token: str) -> imaplib.IMAP4_SSL:
         """
         获取IMAP连接（从池中复用或创建新连接）
 
-        Args:
-            email: 邮箱地址
-            access_token: OAuth2访问令牌
-
-        Returns:
-            IMAP4_SSL: 可用的IMAP连接
-
-        Raises:
-            Exception: 无法获取连接
+        锁只保护计数和队列。建立连接、探测和等待都在锁外进行，
+        避免归还失效连接时再次抢锁造成死锁。
         """
-        with self.lock:
-            # 初始化邮箱的连接池
-            if email not in self.connections:
-                self.connections[email] = Queue(maxsize=self.max_connections)
-                self.connection_count[email] = 0
-
-            connection_queue = self.connections[email]
-
-            # 尝试从池中获取现有连接
-            try:
-                connection = connection_queue.get_nowait()
-                # 测试连接有效性
-                try:
-                    connection.noop()
+        deadline = time.monotonic() + 30
+        while True:
+            with self.lock:
+                connection_queue = self._ensure_bucket(email)
+                reused = self._take_live_connection(email)
+                if reused is not None:
                     logger.debug(f"Reused existing IMAP connection for {email}")
-                    return connection
-                except Exception:
-                    # 连接已失效，需要创建新连接
-                    logger.debug(f"Existing connection invalid for {email}, creating new one")
-                    self.connection_count[email] -= 1
-            except Empty:
-                # 池中没有可用连接
-                pass
+                    return reused
+                create_new = self.connection_count[email] < self.max_connections
+                if create_new:
+                    self.connection_count[email] += 1
 
-            # 检查是否可以创建新连接
-            if self.connection_count[email] < self.max_connections:
-                connection = self._create_connection(email, access_token)
-                self.connection_count[email] += 1
-                return connection
-            else:
-                # 达到最大连接数，等待可用连接
-                logger.warning(f"Max connections ({self.max_connections}) reached for {email}, waiting...")
+            if create_new:
                 try:
-                    return connection_queue.get(timeout=30)
-                except Exception as e:
-                    logger.error(f"Timeout waiting for connection for {email}: {e}")
+                    return self._create_connection(email, access_token)
+                except Exception:
+                    with self.lock:
+                        self.connection_count[email] = max(0, self.connection_count.get(email, 1) - 1)
                     raise
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.error(f"Timeout waiting for connection for {email}")
+                raise TimeoutError(f"Timeout waiting for IMAP connection for {email}")
+            logger.warning(f"Max connections ({self.max_connections}) reached for {email}, waiting...")
+            try:
+                # 短轮询，这样失效连接被丢弃后空出来的名额能被及时发现。
+                connection = connection_queue.get(timeout=min(0.2, remaining))
+            except Empty:
+                continue
+            try:
+                connection.noop()
+                return connection
+            except Exception:
+                with self.lock:
+                    self.connection_count[email] = max(0, self.connection_count.get(email, 1) - 1)
+                self._discard_connection(connection)
 
     def return_connection(self, email: str, connection: imaplib.IMAP4_SSL) -> None:
         """
@@ -471,51 +491,44 @@ class IMAPConnectionPool:
         """
         if email not in self.connections:
             logger.warning(f"Attempting to return connection for unknown email: {email}")
+            self._discard_connection(connection)
             return
 
         try:
-            # 测试连接状态
             connection.noop()
-            # 连接有效，归还到池中
             self.connections[email].put_nowait(connection)
             logger.debug(f"Successfully returned IMAP connection for {email}")
         except Exception as e:
-            # 连接已失效，减少计数并丢弃
             with self.lock:
                 if email in self.connection_count:
                     self.connection_count[email] = max(0, self.connection_count[email] - 1)
+            self._discard_connection(connection)
             logger.debug(f"Discarded invalid connection for {email}: {e}")
 
     def close_all_connections(self, email: str = None) -> None:
         """
-        关闭所有连接
+        关闭池中空闲连接。
 
-        Args:
-            email: 指定邮箱地址，如果为None则关闭所有邮箱的连接
+        不在持锁时递归调用自身。threading.Lock 不可重入，递归会导致关闭流程卡死。
         """
         with self.lock:
-            if email:
-                # 关闭指定邮箱的所有连接
-                if email in self.connections:
-                    closed_count = 0
-                    while not self.connections[email].empty():
-                        try:
-                            conn = self.connections[email].get_nowait()
-                            conn.logout()
-                            closed_count += 1
-                        except Exception as e:
-                            logger.debug(f"Error closing connection: {e}")
+            emails = [email] if email else list(self.connections.keys())
+            to_close = []
+            for email_key in emails:
+                connection_queue = self.connections.get(email_key)
+                if connection_queue is None:
+                    continue
+                while True:
+                    try:
+                        to_close.append(connection_queue.get_nowait())
+                    except Empty:
+                        break
+                self.connection_count[email_key] = 0
 
-                    self.connection_count[email] = 0
-                    logger.info(f"Closed {closed_count} connections for {email}")
-            else:
-                # 关闭所有邮箱的连接
-                total_closed = 0
-                for email_key in list(self.connections.keys()):
-                    count_before = self.connection_count.get(email_key, 0)
-                    self.close_all_connections(email_key)
-                    total_closed += count_before
-                logger.info(f"Closed total {total_closed} connections for all accounts")
+        for connection in to_close:
+            self._discard_connection(connection)
+        if to_close:
+            logger.info(f"Closed {len(to_close)} pooled IMAP connections")
 
 # ============================================================================
 # 全局实例和缓存管理
@@ -524,9 +537,11 @@ class IMAPConnectionPool:
 # 全局连接池实例
 imap_pool = IMAPConnectionPool()
 
-# 内存缓存存储
+# 内存缓存存储。IMAP 拉取在线程池里写缓存，必须加锁。
 email_cache = {}  # 邮件列表缓存
 email_count_cache = {}  # 邮件总数缓存，用于检测新邮件
+email_cache_lock = threading.Lock()
+_access_token_lock_guard = threading.Lock()
 
 
 class SQLiteConnection:
@@ -711,9 +726,10 @@ def get_cached_emails(cache_key: str, force_refresh: bool = False):
             except Exception as e:
                 logger.warning(f"Failed to clear Redis email cache {cache_key}: {e}")
 
-        if cache_key in email_cache:
-            del email_cache[cache_key]
-            logger.debug(f"Force refresh: removed memory cache for {cache_key}")
+        with email_cache_lock:
+            if cache_key in email_cache:
+                del email_cache[cache_key]
+                logger.debug(f"Force refresh: removed memory cache for {cache_key}")
         return None
 
     if redis_client:
@@ -725,8 +741,11 @@ def get_cached_emails(cache_key: str, force_refresh: bool = False):
         except Exception as e:
             logger.warning(f"Redis cache read failed for {cache_key}: {e}")
 
-    if cache_key in email_cache:
-        cached_data, timestamp = email_cache[cache_key]
+    with email_cache_lock:
+        cached = email_cache.get(cache_key)
+        if not cached:
+            return None
+        cached_data, timestamp = cached
         if time.time() - timestamp < CACHE_EXPIRE_TIME:
             logger.debug(f"Memory cache hit for {cache_key}")
             return cached_data
@@ -744,7 +763,8 @@ def set_cached_emails(cache_key: str, data) -> None:
         cache_key: 缓存键
         data: 要缓存的数据
     """
-    email_cache[cache_key] = (data, time.time())
+    with email_cache_lock:
+        email_cache[cache_key] = (data, time.time())
 
     if redis_client:
         redis_key = get_redis_email_cache_key(cache_key)
@@ -768,9 +788,10 @@ def clear_email_cache(email: str = None) -> None:
         email: 指定邮箱地址，如果为None则清除所有缓存
     """
     if email:
-        keys_to_delete = [key for key in email_cache.keys() if key.startswith(f"{email}:")]
-        for key in keys_to_delete:
-            del email_cache[key]
+        with email_cache_lock:
+            keys_to_delete = [key for key in email_cache.keys() if key.startswith(f"{email}:")]
+            for key in keys_to_delete:
+                del email_cache[key]
 
         if redis_client:
             prefix = get_redis_email_cache_key(f"{email}:")
@@ -784,9 +805,10 @@ def clear_email_cache(email: str = None) -> None:
         logger.info(f"Cleared cache for {email} ({len(keys_to_delete)} memory entries)")
         return
 
-    cache_count = len(email_cache)
-    email_cache.clear()
-    email_count_cache.clear()
+    with email_cache_lock:
+        cache_count = len(email_cache)
+        email_cache.clear()
+        email_count_cache.clear()
 
     if redis_client:
         try:
@@ -865,8 +887,139 @@ def normalize_web_lookup_email(email_id: str) -> str:
         return normalized
 
     if domain in {"outlook.com", "hotmail.com", "live.com", "msn.com"} and "+" in local_part:
-        local_part = local_part.split("+", 1)[0]
+        base_local, _, _alias = local_part.partition("+")
+        if base_local:
+            local_part = base_local
     return f"{local_part}@{domain}"
+
+
+def constant_time_equals(left: str, right: str) -> bool:
+    """比较字符串，兼容不同长度和非 ASCII。hmac.compare_digest 对这类输入会抛异常。"""
+    left_bytes = (left or "").encode("utf-8")
+    right_bytes = (right or "").encode("utf-8")
+    if len(left_bytes) != len(right_bytes):
+        secrets.compare_digest(left_bytes, left_bytes)
+        return False
+    return secrets.compare_digest(left_bytes, right_bytes)
+
+
+def escape_like(value: str) -> str:
+    """转义 LIKE 通配符，让搜索按字面量匹配。"""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def like_contains_clause(column_sql: str) -> str:
+    return f"{column_sql} LIKE ? ESCAPE '\\'"
+
+
+_WEB_PATH_RE = re.compile(r"(/web/)([^?\s]*)")
+_SENSITIVE_QUERY_RE = re.compile(
+    r"(?i)(MailPWD|mailbox_password|refresh_token|access_token|client_secret|password)=([^&\s]+)"
+)
+
+
+def redact_sensitive_text(value: str) -> str:
+    """日志里去掉邮箱快捷路径中的密码和查询串里的令牌。"""
+    if not value:
+        return value
+
+    def replace_web(match: re.Match) -> str:
+        tail = match.group(2)
+        if not tail:
+            return match.group(0)
+        segments = tail.split("/")
+        segments[0] = "<redacted>"
+        return match.group(1) + "/".join(segments)
+
+    redacted = _WEB_PATH_RE.sub(replace_web, value)
+    return _SENSITIVE_QUERY_RE.sub(r"\1=<redacted>", redacted)
+
+
+class SecretRedactionFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        redacted = redact_sensitive_text(message)
+        if redacted != message:
+            record.msg = redacted
+            record.args = ()
+        return True
+
+
+def install_log_redaction() -> None:
+    redactor = SecretRedactionFilter()
+    for logger_name in ("", "uvicorn.access", "uvicorn.error", logger.name):
+        target = logging.getLogger(logger_name)
+        if any(isinstance(existing, SecretRedactionFilter) for existing in target.filters):
+            continue
+        target.addFilter(redactor)
+
+
+def format_email_datetime(date_str: Optional[str]) -> str:
+    """把邮件日期统一成 UTC ISO，避免带时区和不带时区的字符串混排。"""
+    if not date_str:
+        return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    try:
+        parsed = parsedate_to_datetime(date_str)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        else:
+            parsed = parsed.astimezone(timezone.utc)
+        return parsed.isoformat().replace("+00:00", "Z")
+    except Exception:
+        return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def page_from_newest_first_groups(groups: List[List[Any]], page: int, page_size: int) -> List[Any]:
+    """
+    合并多个“新到旧”列表后取全局页。
+
+    全局前 end 条一定落在每个列表各自的前 end 条里，因此调用方只需提供这个窗口。
+    列表元素需要有 date 属性或为带 date 键的字典。
+    """
+    safe_page = max(1, int(page))
+    safe_page_size = max(1, int(page_size))
+    end = safe_page * safe_page_size
+    window: List[Any] = []
+    for group in groups:
+        window.extend(list(group)[:end])
+
+    def sort_key(item: Any) -> str:
+        if isinstance(item, dict):
+            return str(item.get("date") or "")
+        return str(getattr(item, "date", "") or "")
+
+    window.sort(key=sort_key, reverse=True)
+    start = (safe_page - 1) * safe_page_size
+    return window[start:end]
+
+
+IMAP_FOLDER_CANONICAL = {
+    "INBOX": "INBOX",
+    "inbox": "INBOX",
+    "Junk": "Junk",
+    "junk": "Junk",
+    "JUNK": "Junk",
+}
+
+
+def parse_imap_message_id(message_id: str) -> Tuple[str, str]:
+    """只接受 INBOX/Junk 加数字 UID，避免把 message_id 拼进 IMAP 命令。"""
+    folder, separator, msg_id = (message_id or "").partition("-")
+    canonical = IMAP_FOLDER_CANONICAL.get(folder)
+    if not separator or canonical is None or not msg_id.isdigit():
+        raise HTTPException(status_code=400, detail="Invalid message_id format")
+    return canonical, msg_id
+
+
+def imap_meta_has_attachment(meta: bytes) -> bool:
+    """根据 FETCH 响应元数据判断附件。主题在另一段字节里，不会误伤。"""
+    if not meta:
+        return False
+    upper = meta.upper()
+    return b"ATTACHMENT" in upper or b"FILENAME" in upper
 
 
 def parse_tags(tags_raw: Optional[str]) -> List[str]:
@@ -1199,14 +1352,17 @@ def clear_cached_access_token(email_id: str, auth_mode: str) -> None:
         task.cancel()
 
 
-def get_access_token_refresh_lock(email_id: str, auth_mode: str) -> asyncio.Lock:
-    cache_key = build_access_token_cache_key(email_id, auth_mode)
-    existing = access_token_refresh_locks.get(cache_key)
-    if existing:
-        return existing
-    new_lock = asyncio.Lock()
-    access_token_refresh_locks[cache_key] = new_lock
-    return new_lock
+def get_access_token_refresh_lock(email_id: str, auth_mode: str = "") -> asyncio.Lock:
+    """同一邮箱的 IMAP/Graph 刷新共用一把锁，避免并发轮换同一枚 Refresh Token。"""
+    del auth_mode  # 锁按邮箱而不是协议区分
+    cache_key = normalize_email(email_id) or str(email_id)
+    with _access_token_lock_guard:
+        existing = access_token_refresh_locks.get(cache_key)
+        if existing:
+            return existing
+        new_lock = asyncio.Lock()
+        access_token_refresh_locks[cache_key] = new_lock
+        return new_lock
 
 
 def should_background_refresh_access_token(expires_at: int, now_ts: int) -> bool:
@@ -1233,18 +1389,18 @@ def init_account_db() -> None:
                     client_id TEXT NOT NULL,
                     auth_mode TEXT NOT NULL DEFAULT 'imap',
                     tags TEXT NOT NULL DEFAULT '[]',
-                    access_token_expires_at INTEGER,
-                    refresh_token_expires_at INTEGER,
-                    token_last_refreshed_at INTEGER,
+                    access_token_expires_at BIGINT,
+                    refresh_token_expires_at BIGINT,
+                    token_last_refreshed_at BIGINT,
                     "key" TEXT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
-            ensure_table_column(conn, "accounts", "access_token_expires_at", "INTEGER")
-            ensure_table_column(conn, "accounts", "refresh_token_expires_at", "INTEGER")
-            ensure_table_column(conn, "accounts", "token_last_refreshed_at", "INTEGER")
+            ensure_table_column(conn, "accounts", "access_token_expires_at", "BIGINT")
+            ensure_table_column(conn, "accounts", "refresh_token_expires_at", "BIGINT")
+            ensure_table_column(conn, "accounts", "token_last_refreshed_at", "BIGINT")
             ensure_table_column(conn, "accounts", "key", "TEXT")
 
             conn.execute(
@@ -1273,8 +1429,8 @@ def init_account_db() -> None:
                     enabled INTEGER NOT NULL DEFAULT 0,
                     interval_value INTEGER NOT NULL DEFAULT 12,
                     interval_unit TEXT NOT NULL DEFAULT 'hour',
-                    next_run_at INTEGER,
-                    last_run_at INTEGER,
+                    next_run_at BIGINT,
+                    last_run_at BIGINT,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
@@ -1283,8 +1439,8 @@ def init_account_db() -> None:
             ensure_table_column(conn, "token_refresh_settings", "enabled", "INTEGER NOT NULL DEFAULT 0")
             ensure_table_column(conn, "token_refresh_settings", "interval_value", "INTEGER NOT NULL DEFAULT 12")
             ensure_table_column(conn, "token_refresh_settings", "interval_unit", "TEXT NOT NULL DEFAULT 'hour'")
-            ensure_table_column(conn, "token_refresh_settings", "next_run_at", "INTEGER")
-            ensure_table_column(conn, "token_refresh_settings", "last_run_at", "INTEGER")
+            ensure_table_column(conn, "token_refresh_settings", "next_run_at", "BIGINT")
+            ensure_table_column(conn, "token_refresh_settings", "last_run_at", "BIGINT")
 
             conn.execute(
                 """
@@ -1339,8 +1495,8 @@ def init_account_db() -> None:
                 CREATE TABLE IF NOT EXISTS admin_sessions (
                     refresh_token_hash TEXT PRIMARY KEY,
                     access_token_hash TEXT NOT NULL,
-                    access_expires_at INTEGER NOT NULL,
-                    refresh_expires_at INTEGER NOT NULL,
+                    access_expires_at BIGINT NOT NULL,
+                    refresh_expires_at BIGINT NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
@@ -1352,10 +1508,33 @@ def init_account_db() -> None:
                 ON admin_sessions (refresh_expires_at)
                 """
             )
+            ensure_postgres_bigint_columns(conn)
             conn.commit()
     except Exception as e:
         logger.error(f"Failed to initialize database schema: {e}")
         raise
+
+
+POSTGRES_BIGINT_COLUMNS = (
+    ("accounts", "access_token_expires_at"),
+    ("accounts", "refresh_token_expires_at"),
+    ("accounts", "token_last_refreshed_at"),
+    ("token_refresh_settings", "next_run_at"),
+    ("token_refresh_settings", "last_run_at"),
+    ("admin_sessions", "access_expires_at"),
+    ("admin_sessions", "refresh_expires_at"),
+)
+
+
+def ensure_postgres_bigint_columns(conn: SQLiteConnection | PostgresConnection) -> None:
+    """PostgreSQL INTEGER 是 32 位，放不下较长的刷新间隔时间戳。"""
+    if conn.backend != "postgresql":
+        return
+    for table_name, column_name in POSTGRES_BIGINT_COLUMNS:
+        conn.execute(
+            f"ALTER TABLE {quote_identifier(table_name)} "
+            f"ALTER COLUMN {quote_identifier(column_name)} TYPE BIGINT"
+        )
 
 
 def get_token_refresh_settings_row(conn: SQLiteConnection | PostgresConnection) -> Dict[str, Any]:
@@ -1465,9 +1644,11 @@ def hash_admin_token(token: str) -> str:
 
 def verify_admin_password(password: str) -> bool:
     """校验管理员密码"""
-    expected = ADMIN_PASSWORD
+    expected = ADMIN_PASSWORD or ""
     provided = (password or "").strip()
-    return bool(expected) and secrets.compare_digest(provided, expected)
+    if not expected:
+        return False
+    return constant_time_equals(provided, expected)
 
 
 def create_admin_session_tokens() -> tuple[str, str]:
@@ -1595,14 +1776,22 @@ def set_admin_auth_cookies(response, access_token: str, refresh_token: str) -> N
 
 
 def clear_admin_auth_cookies(response) -> None:
-    """清空管理员鉴权cookie"""
-    response.delete_cookie(ADMIN_ACCESS_COOKIE_NAME, path="/")
-    response.delete_cookie(ADMIN_REFRESH_COOKIE_NAME, path="/")
+    """清空管理员鉴权cookie。删除参数必须和写入时一致，否则 Secure Cookie 清不掉。"""
+    for cookie_name in (ADMIN_ACCESS_COOKIE_NAME, ADMIN_REFRESH_COOKIE_NAME):
+        response.delete_cookie(
+            cookie_name,
+            path="/",
+            secure=ADMIN_COOKIE_SECURE,
+            httponly=True,
+            samesite="lax",
+        )
 
 
 def is_admin_protected_path(path: str) -> bool:
     """判断路径是否需要管理员鉴权"""
-    if path in ADMIN_PROTECTED_EXACT_PATHS:
+    if path in ADMIN_PROTECTED_EXACT_PATHS or path == "/openapi.json":
+        return True
+    if path == "/docs" or path.startswith("/docs/") or path == "/redoc" or path.startswith("/redoc/"):
         return True
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in ADMIN_PROTECTED_API_PREFIXES)
 
@@ -1746,9 +1935,13 @@ def update_account_token_state(
     refresh_token_expires_at: Optional[int] = None,
     refresh_token: Optional[str] = None,
     auth_mode: Optional[str] = None,
-    mark_refreshed: bool = True
+    mark_refreshed: bool = True,
+    match_refresh_tokens: Optional[List[str]] = None,
 ) -> bool:
-    """更新账户令牌状态，返回账户是否存在。"""
+    """更新账户令牌状态，返回是否实际更新到一行。
+
+    match_refresh_tokens 用来避免过期的刷新结果覆盖期间被改写的 Refresh Token。
+    """
     normalized_email = normalize_email(email_id)
     if not normalized_email:
         return False
@@ -1778,10 +1971,19 @@ def update_account_token_state(
 
     assignments.append("updated_at = datetime('now')")
 
+    where_sql = "email_id = ?"
+    where_params: List[Any] = [normalized_email]
+    if match_refresh_tokens:
+        accepted = [token for token in match_refresh_tokens if token]
+        if accepted:
+            placeholders = ", ".join("?" for _ in accepted)
+            where_sql += f" AND refresh_token IN ({placeholders})"
+            where_params.extend(accepted)
+
     with get_db_connection() as conn:
         cursor = conn.execute(
-            f"UPDATE accounts SET {', '.join(assignments)} WHERE email_id = ?",
-            params + [normalized_email]
+            f"UPDATE accounts SET {', '.join(assignments)} WHERE {where_sql}",
+            params + where_params
         )
         conn.commit()
         return cursor.rowcount > 0
@@ -1846,6 +2048,22 @@ def decode_header_value(header_value: str) -> str:
         return str(header_value) if header_value else ""
 
 
+def decode_message_part(part: email.message.Message) -> str:
+    """解码一个 MIME part。decode=True 拿不到正文时回退到原始字符串。"""
+    payload = part.get_payload(decode=True)
+    if isinstance(payload, bytes):
+        charset = part.get_content_charset() or "utf-8"
+        try:
+            return payload.decode(charset, errors="replace")
+        except (LookupError, UnicodeDecodeError):
+            return payload.decode("utf-8", errors="replace")
+
+    raw_payload = part.get_payload(decode=False)
+    if isinstance(raw_payload, str):
+        return raw_payload
+    return ""
+
+
 def extract_email_content(email_message: email.message.EmailMessage) -> tuple[str, str]:
     """
     提取邮件的纯文本和HTML内容
@@ -1869,35 +2087,27 @@ def extract_email_content(email_message: email.message.EmailMessage) -> tuple[st
                 # 跳过附件
                 if 'attachment' not in content_disposition.lower():
                     try:
-                        charset = part.get_content_charset() or 'utf-8'
-                        payload = part.get_payload(decode=True)
+                        decoded_content = decode_message_part(part)
+                        if not decoded_content:
+                            continue
 
-                        if payload:
-                            decoded_content = payload.decode(charset, errors='replace')
-
-                            if content_type == 'text/plain' and not body_plain:
-                                body_plain = decoded_content
-                            elif content_type == 'text/html' and not body_html:
-                                body_html = decoded_content
+                        if content_type == 'text/plain' and not body_plain:
+                            body_plain = decoded_content
+                        elif content_type == 'text/html' and not body_html:
+                            body_html = decoded_content
 
                     except Exception as e:
                         logger.warning(f"Failed to decode email part ({content_type}): {e}")
         else:
             # 处理单部分邮件
             try:
-                charset = email_message.get_content_charset() or 'utf-8'
-                payload = email_message.get_payload(decode=True)
+                content = decode_message_part(email_message)
+                content_type = email_message.get_content_type()
 
-                if payload:
-                    content = payload.decode(charset, errors='replace')
-                    content_type = email_message.get_content_type()
-
-                    if content_type == 'text/plain':
-                        body_plain = content
-                    elif content_type == 'text/html':
+                if content:
+                    if content_type == 'text/html':
                         body_html = content
                     else:
-                        # 默认当作纯文本处理
                         body_plain = content
 
             except Exception as e:
@@ -1955,8 +2165,15 @@ async def get_account_credentials(email_id: str) -> AccountCredentials:
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-async def save_account_credentials(email_id: str, credentials: AccountCredentials) -> None:
-    """保存账户凭证到数据库"""
+async def save_account_credentials(
+    email_id: str,
+    credentials: AccountCredentials,
+    preserve_blank_password: bool = True,
+) -> None:
+    """保存账户凭证到数据库。
+
+    批量导入省略密码时保留原密码；账户编辑显式提交空密码时清空。
+    """
     try:
         normalized_email = normalize_email(email_id)
         if not normalized_email:
@@ -1971,8 +2188,8 @@ async def save_account_credentials(email_id: str, credentials: AccountCredential
         with get_db_connection() as conn:
             existing = conn.execute(
                 """
-                SELECT mailbox_password, refresh_token, access_token_expires_at,
-                       refresh_token_expires_at, token_last_refreshed_at,
+                SELECT mailbox_password, refresh_token, client_id, auth_mode,
+                       access_token_expires_at, refresh_token_expires_at, token_last_refreshed_at,
                        "key" AS access_key
                 FROM accounts
                 WHERE email_id = ?
@@ -1981,7 +2198,7 @@ async def save_account_credentials(email_id: str, credentials: AccountCredential
                 (normalized_email,)
             ).fetchone()
 
-            if not mailbox_password and existing and existing["mailbox_password"]:
+            if preserve_blank_password and not mailbox_password and existing and existing["mailbox_password"]:
                 mailbox_password = existing["mailbox_password"]
 
             access_token_expires_at = safe_int(existing["access_token_expires_at"]) if existing else None
@@ -2044,10 +2261,19 @@ async def save_account_credentials(email_id: str, credentials: AccountCredential
                 )
             conn.commit()
 
-        # 凭证被修改后，清理旧AT缓存，避免继续使用过时token
-        clear_cached_access_token(normalized_email, "imap")
-        clear_cached_access_token(normalized_email, "graph")
+        token_material_changed = True
+        if existing:
+            token_material_changed = (
+                str(existing["refresh_token"] or "") != str(credentials.refresh_token or "")
+                or str(existing["client_id"] or "") != str(credentials.client_id or "")
+                or normalize_auth_mode(existing["auth_mode"], default="imap") != normalized_auth_mode
+            )
+        if token_material_changed:
+            clear_cached_access_token(normalized_email, "imap")
+            clear_cached_access_token(normalized_email, "graph")
         logger.info(f"Account credentials saved to database for {normalized_email}")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error saving account credentials to database: {e}")
         raise HTTPException(status_code=500, detail="Failed to save account")
@@ -2066,12 +2292,12 @@ async def get_all_accounts(
         where_params: List[str] = []
 
         if email_search:
-            where_conditions.append("email_id LIKE ?")
-            where_params.append(f"%{email_search.strip().lower()}%")
+            where_conditions.append(like_contains_clause("email_id"))
+            where_params.append(f"%{escape_like(email_search.strip().lower())}%")
 
         if tag_search:
-            where_conditions.append("LOWER(tags) LIKE ?")
-            where_params.append(f"%{tag_search.strip().lower()}%")
+            where_conditions.append(like_contains_clause("LOWER(tags)"))
+            where_params.append(f"%{escape_like(tag_search.strip().lower())}%")
 
         where_sql = " AND ".join(where_conditions)
         offset = (page - 1) * page_size
@@ -2215,19 +2441,24 @@ async def update_account_detail(email_id: str, request: AccountUpdateRequest) ->
         tags=tags
     )
 
-    resolved_mode = await resolve_account_auth_mode(updated_credentials)
-    updated_credentials.auth_mode = resolved_mode
-    await save_account_credentials(normalized_email, updated_credentials)
-
-    # 尽快更新AT/RT时间，便于前台立即看到最新状态。
-    try:
-        await refresh_account_tokens_by_email(
-            email_id=normalized_email,
-            extend_refresh_expires_at=True,
-            preferred_mode=resolved_mode
+    lock = get_access_token_refresh_lock(normalized_email)
+    async with lock:
+        _access_token, resolved_mode, token_payload = await acquire_access_token_with_mode(
+            updated_credentials,
+            desired_mode,
         )
-    except Exception as refresh_error:
-        logger.warning(f"Account token metadata refresh failed for {normalized_email}: {refresh_error}")
+        updated_credentials.auth_mode = resolved_mode
+        await save_account_credentials(
+            normalized_email,
+            updated_credentials,
+            preserve_blank_password=False,
+        )
+        persist_acquired_token(
+            updated_credentials,
+            resolved_mode,
+            token_payload,
+            extend_refresh_expires_at=True,
+        )
 
     return AccountResponse(
         email_id=normalized_email,
@@ -2278,7 +2509,7 @@ async def request_access_token_payload(credentials: AccountCredentials, auth_mod
             response = await client.post(TOKEN_URL, data=token_request_data)
             response.raise_for_status()
 
-            token_data = response.json()
+            token_data = dict(response.json())
             access_token = token_data.get('access_token')
             if not access_token:
                 logger.error(f"No access token in response for {credentials.email} with mode={normalized_mode}")
@@ -2287,13 +2518,18 @@ async def request_access_token_payload(credentials: AccountCredentials, auth_mod
                     detail=f"Failed to obtain access token from response ({normalized_mode})"
                 )
 
+            sent_refresh_token = credentials.refresh_token
+            rotated_refresh_token = token_data.get("refresh_token")
+            if rotated_refresh_token:
+                credentials.refresh_token = str(rotated_refresh_token)
+            token_data["__sent_refresh_token"] = sent_refresh_token
             logger.info(f"Successfully obtained access token for {credentials.email} with mode={normalized_mode}")
             return token_data
 
     except httpx.HTTPStatusError as e:
         error_code = None
         error_description = None
-        response_preview = e.response.text[:800]
+        response_preview = redact_sensitive_text(e.response.text[:800])
 
         try:
             error_payload = e.response.json()
@@ -2360,19 +2596,21 @@ async def acquire_access_token_with_mode(
         )
 
 
-async def fetch_and_persist_access_token(
+def persist_acquired_token(
     credentials: AccountCredentials,
-    requested_mode: str = "imap",
-    extend_refresh_expires_at: bool = False
+    used_mode: str,
+    token_payload: Dict[str, Any],
+    extend_refresh_expires_at: bool = False,
 ) -> Tuple[str, str, int]:
-    """使用RT获取AT并写入数据库/缓存，返回(access_token, used_mode, access_expires_at)。"""
-    access_token, used_mode, token_payload = await acquire_access_token_with_mode(credentials, requested_mode)
+    """把已经拿到的 token 响应写入数据库和缓存，不再次请求微软。"""
+    access_token = str(token_payload.get("access_token") or "").strip()
     if not access_token:
         raise HTTPException(status_code=500, detail="Failed to refresh token")
 
     now_ts = int(time.time())
     access_expires_at = now_ts + get_access_token_ttl_seconds(token_payload)
     refresh_token_value = token_payload.get("refresh_token")
+    sent_refresh_token = str(token_payload.get("__sent_refresh_token") or "")
     refresh_expires_at: Optional[int] = None
 
     if extend_refresh_expires_at or refresh_token_value:
@@ -2380,37 +2618,86 @@ async def fetch_and_persist_access_token(
 
     if refresh_token_value:
         credentials.refresh_token = str(refresh_token_value)
+    credentials.auth_mode = normalize_auth_mode(used_mode, default="imap")
 
-    update_account_token_state(
+    match_tokens = [token for token in (sent_refresh_token, str(credentials.refresh_token or "")) if token]
+    updated = update_account_token_state(
         credentials.email,
         access_token_expires_at=access_expires_at,
         refresh_token_expires_at=refresh_expires_at,
         refresh_token=str(refresh_token_value) if refresh_token_value else None,
-        auth_mode=used_mode,
-        mark_refreshed=True
+        auth_mode=credentials.auth_mode,
+        mark_refreshed=True,
+        match_refresh_tokens=match_tokens or None,
     )
-    set_cached_access_token(str(credentials.email), used_mode, access_token, access_expires_at)
-    return access_token, used_mode, access_expires_at
+    if updated:
+        set_cached_access_token(str(credentials.email), credentials.auth_mode, access_token, access_expires_at)
+    else:
+        logger.warning(
+            "Skipped token cache update for %s because the stored refresh token changed",
+            normalize_email(str(credentials.email)),
+        )
+    return access_token, credentials.auth_mode, access_expires_at
+
+
+async def fetch_and_persist_access_token(
+    credentials: AccountCredentials,
+    requested_mode: str = "imap",
+    extend_refresh_expires_at: bool = False,
+    allow_cached: bool = True,
+) -> Tuple[str, str, int]:
+    """使用RT获取AT并写入数据库/缓存，返回(access_token, used_mode, access_expires_at)。"""
+    lock = get_access_token_refresh_lock(str(credentials.email))
+    async with lock:
+        now_ts = int(time.time())
+        normalized_mode = normalize_auth_mode(requested_mode, default="imap")
+        if allow_cached and normalized_mode in {"imap", "graph"} and not extend_refresh_expires_at:
+            cached_token, cached_expires_at = get_cached_access_token(str(credentials.email), normalized_mode)
+            if cached_token and cached_expires_at and not should_force_refresh_access_token(cached_expires_at, now_ts):
+                return cached_token, normalized_mode, cached_expires_at
+
+        try:
+            latest_credentials = await get_account_credentials(str(credentials.email))
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            latest_credentials = credentials
+        else:
+            # 调用方可能刚写入尚未落库的新 RT，不能用数据库里的旧值覆盖。
+            if credentials.refresh_token and credentials.refresh_token != latest_credentials.refresh_token:
+                latest_credentials = credentials
+
+        access_token, used_mode, token_payload = await acquire_access_token_with_mode(
+            latest_credentials,
+            requested_mode,
+        )
+        credentials.refresh_token = latest_credentials.refresh_token
+        credentials.auth_mode = used_mode
+        return persist_acquired_token(
+            latest_credentials,
+            used_mode,
+            token_payload,
+            extend_refresh_expires_at=extend_refresh_expires_at,
+        )
 
 
 async def _background_refresh_access_token(email_id: str, auth_mode: str) -> None:
     normalized_mode = normalize_auth_mode(auth_mode, default="imap")
     cache_key = build_access_token_cache_key(email_id, normalized_mode)
     try:
-        lock = get_access_token_refresh_lock(email_id, normalized_mode)
-        async with lock:
-            now_ts = int(time.time())
-            cached_token, cached_expires_at = get_cached_access_token(email_id, normalized_mode)
-            if cached_token and cached_expires_at and not should_background_refresh_access_token(cached_expires_at, now_ts):
-                return
+        now_ts = int(time.time())
+        cached_token, cached_expires_at = get_cached_access_token(email_id, normalized_mode)
+        if cached_token and cached_expires_at and not should_background_refresh_access_token(cached_expires_at, now_ts):
+            return
 
-            latest_credentials = await get_account_credentials(email_id)
-            await fetch_and_persist_access_token(
-                latest_credentials,
-                requested_mode=normalized_mode,
-                extend_refresh_expires_at=False
-            )
-            logger.info(f"Background access token refresh completed for {normalize_email(email_id)} mode={normalized_mode}")
+        latest_credentials = await get_account_credentials(email_id)
+        await fetch_and_persist_access_token(
+            latest_credentials,
+            requested_mode=normalized_mode,
+            extend_refresh_expires_at=False,
+            allow_cached=False,
+        )
+        logger.info(f"Background access token refresh completed for {normalize_email(email_id)} mode={normalized_mode}")
     except Exception as e:
         logger.warning(f"Background access token refresh failed for {normalize_email(email_id)} mode={normalized_mode}: {e}")
     finally:
@@ -2452,26 +2739,13 @@ async def get_access_token(credentials: AccountCredentials, auth_mode: str = "im
             schedule_background_access_token_refresh(str(credentials.email), requested_mode)
         return cached_token
 
-    refresh_lock = get_access_token_refresh_lock(str(credentials.email), requested_mode)
-    async with refresh_lock:
-        now_ts = int(time.time())
-        cached_token, cached_expires_at = get_cached_access_token(str(credentials.email), requested_mode)
-        if cached_token and cached_expires_at and not should_force_refresh_access_token(cached_expires_at, now_ts):
-            if should_background_refresh_access_token(cached_expires_at, now_ts):
-                schedule_background_access_token_refresh(str(credentials.email), requested_mode)
-            return cached_token
-
-        latest_credentials = await get_account_credentials(str(credentials.email))
-        access_token, _, _ = await fetch_and_persist_access_token(
-            latest_credentials,
-            requested_mode=requested_mode,
-            extend_refresh_expires_at=False
-        )
-
-        # 将数据库最新refresh_token回写到当前上下文对象，避免后续请求使用旧RT
-        credentials.refresh_token = latest_credentials.refresh_token
-        credentials.auth_mode = latest_credentials.auth_mode
-        return access_token
+    access_token, used_mode, _ = await fetch_and_persist_access_token(
+        credentials,
+        requested_mode=requested_mode,
+        extend_refresh_expires_at=False,
+    )
+    credentials.auth_mode = used_mode
+    return access_token
 
 
 async def resolve_account_auth_mode(credentials: AccountCredentials) -> str:
@@ -2479,7 +2753,8 @@ async def resolve_account_auth_mode(credentials: AccountCredentials) -> str:
     自动解析账户认证模式。
     auto模式下优先尝试IMAP，失败后回退Graph。
     """
-    _, used_mode, _ = await acquire_access_token_with_mode(credentials, credentials.auth_mode)
+    _, used_mode, token_payload = await acquire_access_token_with_mode(credentials, credentials.auth_mode)
+    object.__setattr__(credentials, "_token_payload", token_payload)
     return used_mode
 
 
@@ -2550,6 +2825,50 @@ async def refresh_all_accounts_tokens(extend_refresh_expires_at: bool = True) ->
 # 邮件核心服务 - IMAP / Graph
 # ============================================================================
 
+def fetch_imap_email_items(imap_client: imaplib.IMAP4_SSL, folder_name: str, message_ids: List[bytes]) -> List[EmailItem]:
+    """批量读取邮件头，并依据 BODYSTRUCTURE 判断附件。"""
+    items: List[EmailItem] = []
+    for offset in range(0, len(message_ids), 50):
+        chunk = message_ids[offset:offset + 50]
+        if not chunk:
+            continue
+        status, msg_data = imap_client.fetch(
+            b",".join(chunk),
+            "(FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (SUBJECT DATE FROM)])",
+        )
+        if status != "OK" or not msg_data:
+            continue
+        for part in msg_data:
+            if not isinstance(part, tuple) or len(part) < 2:
+                continue
+            meta, header_data = part[0], part[1]
+            if not isinstance(meta, (bytes, bytearray)) or not isinstance(header_data, (bytes, bytearray)):
+                continue
+            match = re.match(rb"(\d+)\s+\(", meta)
+            if not match:
+                continue
+            msg = email.message_from_bytes(header_data)
+            from_email = decode_header_value(msg.get("From", "(Unknown Sender)"))
+            sender_initial = "?"
+            if from_email:
+                email_match = re.search(r"([a-zA-Z])", from_email)
+                if email_match:
+                    sender_initial = email_match.group(1).upper()
+            items.append(
+                EmailItem(
+                    message_id=f"{folder_name}-{match.group(1).decode()}",
+                    folder=folder_name,
+                    subject=decode_header_value(msg.get("Subject", "(No Subject)")),
+                    from_email=from_email,
+                    date=format_email_datetime(msg.get("Date", "")),
+                    is_read=b"\\Seen" in meta,
+                    has_attachments=imap_meta_has_attachment(bytes(meta)),
+                    sender_initial=sender_initial,
+                )
+            )
+    return items
+
+
 async def list_emails_imap(
     credentials: AccountCredentials,
     folder: str,
@@ -2570,7 +2889,6 @@ async def list_emails_imap(
         try:
             imap_client = imap_pool.get_connection(credentials.email, access_token)
 
-            all_emails_data = []
             if folder == "inbox":
                 folders_to_check = ["INBOX"]
             elif folder == "junk":
@@ -2578,95 +2896,46 @@ async def list_emails_imap(
             else:
                 folders_to_check = ["INBOX", "Junk"]
 
+            folder_ids: List[Tuple[str, List[bytes]]] = []
+            total_emails = 0
             for folder_name in folders_to_check:
                 try:
-                    imap_client.select(f'"{folder_name}"', readonly=True)
+                    imap_client.select(folder_name, readonly=True)
                     status, messages = imap_client.search(None, "ALL")
-                    if status != 'OK' or not messages or not messages[0]:
+                    if status != "OK" or not messages or not messages[0]:
+                        folder_ids.append((folder_name, []))
                         continue
-
                     message_ids = messages[0].split()
                     message_ids.reverse()
-
-                    for msg_id in message_ids:
-                        all_emails_data.append({
-                            "message_id_raw": msg_id,
-                            "folder": folder_name
-                        })
+                    total_emails += len(message_ids)
+                    folder_ids.append((folder_name, message_ids))
                 except Exception as e:
                     logger.warning(f"Failed to access folder {folder_name}: {e}")
+                    folder_ids.append((folder_name, []))
+
+            window_end = max(1, page) * max(1, page_size)
+            groups: List[List[EmailItem]] = []
+            for folder_name, message_ids in folder_ids:
+                if len(folders_to_check) == 1:
+                    start_index = (page - 1) * page_size
+                    selected_ids = message_ids[start_index:start_index + page_size]
+                else:
+                    selected_ids = message_ids[:window_end]
+                if not selected_ids:
+                    groups.append([])
                     continue
-
-            total_emails = len(all_emails_data)
-            start_index = (page - 1) * page_size
-            end_index = start_index + page_size
-            paginated_email_meta = all_emails_data[start_index:end_index]
-
-            email_items = []
-            paginated_email_meta.sort(key=lambda x: x['folder'])
-
-            for folder_name, group in groupby(paginated_email_meta, key=lambda x: x['folder']):
                 try:
-                    imap_client.select(f'"{folder_name}"', readonly=True)
-                    msg_ids_to_fetch = [item['message_id_raw'] for item in group]
-                    if not msg_ids_to_fetch:
-                        continue
-
-                    msg_id_sequence = b','.join(msg_ids_to_fetch)
-                    status, msg_data = imap_client.fetch(
-                        msg_id_sequence,
-                        '(FLAGS BODY.PEEK[HEADER.FIELDS (SUBJECT DATE FROM MESSAGE-ID)])'
-                    )
-                    if status != 'OK':
-                        continue
-
-                    for i in range(0, len(msg_data), 2):
-                        if not isinstance(msg_data[i], tuple) or len(msg_data[i]) < 2:
-                            continue
-
-                        header_data = msg_data[i][1]
-                        match = re.match(rb'(\d+)\s+\(', msg_data[i][0])
-                        if not match:
-                            continue
-                        fetched_msg_id = match.group(1)
-                        is_read = b'\\Seen' in msg_data[i][0]
-
-                        msg = email.message_from_bytes(header_data)
-                        subject = decode_header_value(msg.get('Subject', '(No Subject)'))
-                        from_email = decode_header_value(msg.get('From', '(Unknown Sender)'))
-                        date_str = msg.get('Date', '')
-
-                        try:
-                            date_obj = parsedate_to_datetime(date_str) if date_str else datetime.now()
-                            formatted_date = date_obj.isoformat()
-                        except Exception:
-                            formatted_date = datetime.now().isoformat()
-
-                        sender_initial = "?"
-                        if from_email:
-                            email_match = re.search(r'([a-zA-Z])', from_email)
-                            if email_match:
-                                sender_initial = email_match.group(1).upper()
-
-                        email_items.append(
-                            EmailItem(
-                                message_id=f"{folder_name}-{fetched_msg_id.decode()}",
-                                folder=folder_name,
-                                subject=subject,
-                                from_email=from_email,
-                                date=formatted_date,
-                                is_read=is_read,
-                                has_attachments=False,
-                                sender_initial=sender_initial
-                            )
-                        )
-
+                    imap_client.select(folder_name, readonly=True)
+                    groups.append(fetch_imap_email_items(imap_client, folder_name, selected_ids))
                 except Exception as e:
                     logger.warning(f"Failed to fetch bulk emails from {folder_name}: {e}")
-                    continue
+                    groups.append([])
 
-            email_items.sort(key=lambda x: x.date, reverse=True)
-            imap_pool.return_connection(credentials.email, imap_client)
+            if len(folders_to_check) == 1:
+                email_items = groups[0] if groups else []
+                email_items.sort(key=lambda item: item.date, reverse=True)
+            else:
+                email_items = page_from_newest_first_groups(groups, page, page_size)
 
             result = EmailListResponse(
                 email_id=credentials.email,
@@ -2678,18 +2947,79 @@ async def list_emails_imap(
             )
             set_cached_emails(cache_key, result)
             return result
-
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Error listing IMAP emails: {e}")
-            if imap_client:
-                try:
-                    if hasattr(imap_client, 'state') and imap_client.state != 'LOGOUT':
-                        imap_pool.return_connection(credentials.email, imap_client)
-                except Exception:
-                    pass
             raise HTTPException(status_code=500, detail="Failed to retrieve emails")
+        finally:
+            if imap_client is not None:
+                imap_pool.return_connection(credentials.email, imap_client)
 
     return await asyncio.to_thread(_sync_list_emails)
+
+
+def graph_message_to_email_item(message: Dict[str, Any], folder_label: str) -> Optional[EmailItem]:
+    raw_message_id = message.get("id")
+    if not raw_message_id:
+        return None
+    from_email = (
+        (message.get("from") or {})
+        .get("emailAddress", {})
+        .get("address", "(Unknown Sender)")
+    )
+    sender_initial = "?"
+    email_match = re.search(r"([a-zA-Z])", from_email or "")
+    if email_match:
+        sender_initial = email_match.group(1).upper()
+    received_at = message.get("receivedDateTime") or format_email_datetime(None)
+    return EmailItem(
+        message_id=encode_graph_message_id(str(raw_message_id)),
+        folder="INBOX" if folder_label == "inbox" else "Junk",
+        subject=message.get("subject") or "(No Subject)",
+        from_email=from_email,
+        date=received_at,
+        is_read=bool(message.get("isRead", False)),
+        has_attachments=bool(message.get("hasAttachments", False)),
+        sender_initial=sender_initial,
+    )
+
+
+async def fetch_graph_folder_messages(
+    client: httpx.AsyncClient,
+    headers: Dict[str, str],
+    folder_id: str,
+    limit: int,
+    skip: int = 0,
+) -> List[Dict[str, Any]]:
+    """按 Graph 的 $top 上限分页，直到拿够窗口或文件夹读完。"""
+    messages: List[Dict[str, Any]] = []
+    next_skip = max(0, int(skip))
+    remaining = max(0, int(limit))
+    while remaining > 0:
+        top = min(999, remaining)
+        response = await client.get(
+            f"{GRAPH_API_BASE}/me/mailFolders/{folder_id}/messages",
+            headers=headers,
+            params={
+                "$top": str(top),
+                "$skip": str(next_skip),
+                "$orderby": "receivedDateTime desc",
+                "$select": "id,subject,from,receivedDateTime,isRead,hasAttachments",
+            },
+        )
+        if response.status_code == 404:
+            return messages
+        response.raise_for_status()
+        values = response.json().get("value", [])
+        if not values:
+            break
+        messages.extend(values)
+        remaining -= len(values)
+        next_skip += len(values)
+        if len(values) < top:
+            break
+    return messages
 
 
 async def list_emails_graph(
@@ -2708,84 +3038,52 @@ async def list_emails_graph(
     access_token = await get_access_token(credentials, "graph")
     headers = {"Authorization": f"Bearer {access_token}"}
     folders = get_graph_folders_by_view(folder)
-    email_items: List[EmailItem] = []
     total_emails = 0
+    merged_view = len(folders) > 1
 
     try:
+        groups: List[List[EmailItem]] = []
         async with httpx.AsyncClient(timeout=30.0) as client:
             for folder_label, folder_id in folders:
-                # 获取文件夹总数
-                folder_info_url = f"{GRAPH_API_BASE}/me/mailFolders/{folder_id}"
                 folder_info_resp = await client.get(
-                    folder_info_url,
+                    f"{GRAPH_API_BASE}/me/mailFolders/{folder_id}",
                     headers=headers,
-                    params={"$select": "totalItemCount"}
+                    params={"$select": "totalItemCount"},
                 )
                 if folder_info_resp.status_code == 404:
+                    groups.append([])
                     continue
                 folder_info_resp.raise_for_status()
-                folder_info = folder_info_resp.json()
-                total_emails += int(folder_info.get("totalItemCount", 0))
+                total_emails += int(folder_info_resp.json().get("totalItemCount", 0))
 
-                if folder == "all":
-                    query_top = min(max(page * page_size, page_size), 500)
-                    query_skip = 0
+                if merged_view:
+                    raw_messages = await fetch_graph_folder_messages(
+                        client,
+                        headers,
+                        folder_id,
+                        limit=max(1, page) * max(1, page_size),
+                        skip=0,
+                    )
                 else:
-                    query_top = min(page_size, 500)
-                    query_skip = max((page - 1) * page_size, 0)
-
-                messages_url = f"{GRAPH_API_BASE}/me/mailFolders/{folder_id}/messages"
-                response = await client.get(
-                    messages_url,
-                    headers=headers,
-                    params={
-                        "$top": str(query_top),
-                        "$skip": str(query_skip),
-                        "$orderby": "receivedDateTime desc",
-                        "$select": "id,subject,from,receivedDateTime,isRead,hasAttachments"
-                    }
+                    raw_messages = await fetch_graph_folder_messages(
+                        client,
+                        headers,
+                        folder_id,
+                        limit=page_size,
+                        skip=max((page - 1) * page_size, 0),
+                    )
+                groups.append(
+                    [
+                        item
+                        for item in (graph_message_to_email_item(message, folder_label) for message in raw_messages)
+                        if item is not None
+                    ]
                 )
-                if response.status_code == 404:
-                    continue
-                response.raise_for_status()
 
-                for message in response.json().get("value", []):
-                    raw_message_id = message.get("id")
-                    if not raw_message_id:
-                        continue
-
-                    from_email = (
-                        message.get("from", {})
-                        .get("emailAddress", {})
-                        .get("address", "(Unknown Sender)")
-                    )
-                    sender_initial = "?"
-                    email_match = re.search(r'([a-zA-Z])', from_email or "")
-                    if email_match:
-                        sender_initial = email_match.group(1).upper()
-
-                    folder_display = "INBOX" if folder_label == "inbox" else "Junk"
-                    received_at = message.get("receivedDateTime") or datetime.now().isoformat()
-
-                    email_items.append(
-                        EmailItem(
-                            message_id=encode_graph_message_id(raw_message_id),
-                            folder=folder_display,
-                            subject=message.get("subject") or "(No Subject)",
-                            from_email=from_email,
-                            date=received_at,
-                            is_read=bool(message.get("isRead", False)),
-                            has_attachments=bool(message.get("hasAttachments", False)),
-                            sender_initial=sender_initial
-                        )
-                    )
-
-        email_items.sort(key=lambda x: x.date, reverse=True)
-
-        if folder == "all":
-            start_index = (page - 1) * page_size
-            end_index = start_index + page_size
-            email_items = email_items[start_index:end_index]
+        if merged_view:
+            email_items = page_from_newest_first_groups(groups, page, page_size)
+        else:
+            email_items = groups[0] if groups else []
 
         result = EmailListResponse(
             email_id=credentials.email,
@@ -2798,7 +3096,12 @@ async def list_emails_graph(
         set_cached_emails(cache_key, result)
         return result
     except httpx.HTTPStatusError as e:
-        logger.error(f"Graph API error listing emails for {credentials.email}: {e.response.status_code} {e.response.text[:800]}")
+        logger.error(
+            "Graph API error listing emails for %s: %s %s",
+            credentials.email,
+            e.response.status_code,
+            redact_sensitive_text(e.response.text[:800]),
+        )
         if e.response.status_code in {401, 403}:
             raise HTTPException(status_code=401, detail="Graph authorization failed while retrieving emails")
         raise HTTPException(status_code=500, detail="Graph API request failed while retrieving emails")
@@ -2825,11 +3128,7 @@ async def list_emails(
 
 async def get_email_details_imap(credentials: AccountCredentials, message_id: str) -> EmailDetailsResponse:
     """通过IMAP获取邮件详情"""
-    try:
-        folder_name, msg_id = message_id.split('-', 1)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid message_id format")
-
+    folder_name, msg_id = parse_imap_message_id(message_id)
     access_token = await get_access_token(credentials, "imap")
 
     def _sync_get_email_details():
@@ -2837,35 +3136,30 @@ async def get_email_details_imap(credentials: AccountCredentials, message_id: st
         try:
             imap_client = imap_pool.get_connection(credentials.email, access_token)
             imap_client.select(folder_name)
-            status, msg_data = imap_client.fetch(msg_id, '(RFC822)')
+            status, msg_data = imap_client.fetch(msg_id, "(RFC822)")
 
-            if status != 'OK' or not msg_data:
+            raw_email = None
+            if status == "OK" and msg_data:
+                for part in msg_data:
+                    if isinstance(part, tuple) and len(part) >= 2 and isinstance(part[1], (bytes, bytearray)):
+                        raw_email = part[1]
+                        break
+            if raw_email is None:
                 raise HTTPException(status_code=404, detail="Email not found")
 
-            raw_email = msg_data[0][1]
             msg = email.message_from_bytes(raw_email)
 
             subject = decode_header_value(msg.get('Subject', '(No Subject)'))
             from_email = decode_header_value(msg.get('From', '(Unknown Sender)'))
             to_email = decode_header_value(msg.get('To', '(Unknown Recipient)'))
-            date_str = msg.get('Date', '')
-
-            try:
-                if date_str:
-                    date_obj = parsedate_to_datetime(date_str)
-                    formatted_date = date_obj.isoformat()
-                else:
-                    formatted_date = datetime.now().isoformat()
-            except Exception:
-                formatted_date = datetime.now().isoformat()
+            formatted_date = format_email_datetime(msg.get("Date", ""))
 
             body_plain, body_html = extract_email_content(msg)
             try:
-                imap_client.store(msg_id, '+FLAGS', '\\Seen')
+                imap_client.store(msg_id, "+FLAGS", "\\Seen")
                 clear_email_cache(str(credentials.email))
             except Exception as e:
                 logger.warning(f"Failed to mark IMAP email as read for {credentials.email}: {e}")
-            imap_pool.return_connection(credentials.email, imap_client)
 
             return EmailDetailsResponse(
                 message_id=message_id,
@@ -2876,18 +3170,14 @@ async def get_email_details_imap(credentials: AccountCredentials, message_id: st
                 body_plain=body_plain if body_plain else None,
                 body_html=body_html if body_html else None
             )
-
         except HTTPException:
             raise
         except Exception as e:
             logger.error(f"Error getting IMAP email details: {e}")
-            if imap_client:
-                try:
-                    if hasattr(imap_client, 'state') and imap_client.state != 'LOGOUT':
-                        imap_pool.return_connection(credentials.email, imap_client)
-                except Exception:
-                    pass
             raise HTTPException(status_code=500, detail="Failed to retrieve email details")
+        finally:
+            if imap_client is not None:
+                imap_pool.return_connection(credentials.email, imap_client)
 
     return await asyncio.to_thread(_sync_get_email_details)
 
@@ -2946,7 +3236,12 @@ async def get_email_details_graph(credentials: AccountCredentials, message_id: s
                 body_html=body_html
             )
     except httpx.HTTPStatusError as e:
-        logger.error(f"Graph API error getting email details for {credentials.email}: {e.response.status_code} {e.response.text[:800]}")
+        logger.error(
+            "Graph API error getting email details for %s: %s %s",
+            credentials.email,
+            e.response.status_code,
+            redact_sensitive_text(e.response.text[:800]),
+        )
         if e.response.status_code in {401, 403}:
             raise HTTPException(status_code=401, detail="Graph authorization failed while retrieving email detail")
         raise HTTPException(status_code=500, detail="Graph API request failed while retrieving email details")
@@ -3025,6 +3320,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Starting Outlook Email Management System...")
     init_account_db()
     logger.info("Database schema initialization completed")
+    install_log_redaction()
     init_redis_cache_client()
     if ADMIN_PASSWORD == "change_me_admin_password":
         logger.warning("ADMIN_PASSWORD is using default value. Please set ADMIN_PASSWORD in environment.")
@@ -3071,7 +3367,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -3189,14 +3485,23 @@ async def register_account_record(credentials: AccountCredentials, origin: str =
     credentials.auth_mode = resolved_mode
     await save_account_credentials(normalized_email, credentials)
 
-    try:
-        await refresh_account_tokens_by_email(
-            email_id=normalized_email,
+    token_payload = getattr(credentials, "_token_payload", None)
+    if isinstance(token_payload, dict) and token_payload.get("access_token"):
+        persist_acquired_token(
+            credentials,
+            resolved_mode,
+            token_payload,
             extend_refresh_expires_at=True,
-            preferred_mode=resolved_mode
         )
-    except Exception as refresh_error:
-        logger.warning(f"Account token metadata initialization failed for {normalized_email}: {refresh_error}")
+    else:
+        try:
+            await refresh_account_tokens_by_email(
+                email_id=normalized_email,
+                extend_refresh_expires_at=True,
+                preferred_mode=resolved_mode
+            )
+        except Exception as refresh_error:
+            logger.warning(f"Account token metadata initialization failed for {normalized_email}: {refresh_error}")
 
     access_key, quick_link = get_stored_quick_link(normalized_email, origin)
     message = f"Account verified and saved successfully. mode={resolved_mode}"
@@ -4052,7 +4357,10 @@ async def root():
       let localPart = parts[0];
       const domain = parts[1];
       if (outlookDomains.has(domain) && localPart.includes("+")) {
-        localPart = localPart.split("+")[0];
+        const baseLocal = localPart.split("+")[0];
+        if (baseLocal) {
+          localPart = baseLocal;
+        }
       }
       return `${localPart}@${domain}`;
     }
@@ -4174,6 +4482,12 @@ async def clear_all_cache():
     """清除所有缓存"""
     clear_email_cache()
     return {"message": "All cache cleared"}
+
+@app.get("/health")
+async def health():
+    """给容器健康检查用的公开端点，不返回账户或令牌信息。"""
+    return {"status": "ok"}
+
 
 @app.get("/api")
 async def api_status():

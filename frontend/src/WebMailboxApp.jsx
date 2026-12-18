@@ -27,7 +27,7 @@ import {
   Typography,
 } from 'antd';
 import { apiRequest } from './api.js';
-import { formatEmailDate } from './utils.js';
+import { formatEmailDate, parseWebPathname } from './utils.js';
 
 const folderOptions = [
   { label: '全部', value: 'all' },
@@ -35,30 +35,18 @@ const folderOptions = [
   { label: '垃圾箱', value: 'junk' },
 ];
 
-function safeDecode(value) {
-  try {
-    return decodeURIComponent(value);
-  } catch (_error) {
-    return value;
-  }
-}
-
 function parseMailboxRoute() {
   const pathname = window.location.pathname;
   const params = new URLSearchParams(window.location.search);
 
   if (pathname.startsWith('/web/')) {
-    const rawPath = pathname.replace(/^\/web\//, '');
-    const detailMarker = '/detail/';
-    const detailIndex = rawPath.indexOf(detailMarker);
-    const rawCredential = detailIndex >= 0 ? rawPath.slice(0, detailIndex) : rawPath;
-    const rawMessageId = detailIndex >= 0 ? rawPath.slice(detailIndex + detailMarker.length) : '';
+    const parsed = parseWebPathname(pathname);
     return {
       mode: 'legacy',
-      credentialPath: safeDecode(rawCredential),
+      credentialPath: parsed.credentialPath,
       accessKey: '',
       mailPwd: '',
-      messageId: rawMessageId ? safeDecode(rawMessageId) : '',
+      messageId: parsed.messageId,
     };
   }
 
@@ -68,9 +56,9 @@ function parseMailboxRoute() {
     return {
       mode: 'key',
       credentialPath: '',
-      accessKey: safeDecode(keyMatch[1]),
+      accessKey: keyMatch[1],
       mailPwd: params.get('MailPWD') || '',
-      messageId: rest.startsWith('/detail/') ? safeDecode(rest.slice('/detail/'.length)) : '',
+      messageId: rest.startsWith('/detail/') ? rest.slice('/detail/'.length) : '',
     };
   }
 
@@ -313,9 +301,11 @@ export function WebMailboxApp() {
     }
 
     const eventSource = new EventSource(buildMailboxApi(route, '/events', { folder, page_size: pageSize }));
+    let streamReady = false;
     setRealtime({ status: 'processing', text: '实时监听连接中' });
 
     eventSource.addEventListener('ready', (event) => {
+      streamReady = true;
       try {
         const payload = JSON.parse(event.data || '{}');
         setRealtime({ status: 'success', text: `实时监听中（当前 ${Number(payload.total_emails || 0)} 封）` });
@@ -329,7 +319,16 @@ export function WebMailboxApp() {
       setRealtime({ status: 'warning', text: '检测到新邮件' });
     });
 
-    eventSource.addEventListener('error', () => {
+    eventSource.addEventListener('error', (event) => {
+      if (event?.data) {
+        setRealtime({ status: 'error', text: '实时监听出错' });
+        return;
+      }
+      if (!streamReady) {
+        eventSource.close();
+        setRealtime({ status: 'error', text: '实时监听失败' });
+        return;
+      }
       setRealtime((state) => (state.status === 'warning' ? state : { status: 'processing', text: '实时监听重连中' }));
     });
 

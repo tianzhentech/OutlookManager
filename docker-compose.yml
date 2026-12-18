@@ -41,8 +41,9 @@ services:
       - "${PORT:-8000}:8000"
     environment:
       PYTHONUNBUFFERED: "1"
-      HOST: ${HOST:-0.0.0.0}
-      PORT: ${PORT:-8000}
+      # 容器内固定监听 8000。宿主机端口由下方 ports 映射，避免 .env 里的 PORT/HOST 把进程绑到容器里访问不到的地址。
+      HOST: "0.0.0.0"
+      PORT: "8000"
       DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://outlook:outlook@postgres:5432/outlook_manager}
       REDIS_URL: ${REDIS_URL_DOCKER:-redis://redis:6379/0}
       REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-outlook-manager}
@@ -53,7 +54,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/api', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3

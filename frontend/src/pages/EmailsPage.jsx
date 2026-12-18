@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ClearOutlined,
   DownloadOutlined,
@@ -15,6 +15,7 @@ import {
   Drawer,
   Empty,
   Input,
+  Pagination,
   Segmented,
   Select,
   Space,
@@ -129,10 +130,16 @@ function EmailDetailDrawer({ account, messageId, open, onClose, onRead }) {
 
 export function EmailsPage({ emailId, onPickAccount }) {
   const { message } = App.useApp();
+  const messageRef = useRef(message);
+  messageRef.current = message;
   const [folder, setFolder] = useState('all');
   const [emails, setEmails] = useState([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [lastUpdate, setLastUpdate] = useState('');
+  const scopeRef = useRef({ emailId, folder });
   const [filters, setFilters] = useState({
     search: '',
     status: 'all',
@@ -141,29 +148,40 @@ export function EmailsPage({ emailId, onPickAccount }) {
   });
   const [detailMessageId, setDetailMessageId] = useState('');
 
-  const loadEmails = async (forceRefresh = false) => {
-    if (!emailId) return;
-    setLoading(true);
-    try {
-      const refresh = forceRefresh ? '&refresh=true' : '';
-      const data = await apiRequest(
-        `/emails/${encodeURIComponent(emailId)}?folder=${folder}&page=1&page_size=100${refresh}`,
-      );
-      setEmails(data.emails || []);
-      setLastUpdate(new Date().toLocaleString());
-      if (forceRefresh) message.success('邮件列表已刷新');
-    } catch (error) {
-      message.error(`加载邮件失败：${error.message}`);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadEmails = useCallback(
+    async (forceRefresh = false) => {
+      if (!emailId) return;
+      setLoading(true);
+      try {
+        const refresh = forceRefresh ? '&refresh=true' : '';
+        const data = await apiRequest(
+          `/emails/${encodeURIComponent(emailId)}?folder=${folder}&page=${page}&page_size=${pageSize}${refresh}`,
+        );
+        setEmails(data.emails || []);
+        setTotal(Number(data.total_emails || 0));
+        setLastUpdate(new Date().toLocaleString());
+        if (forceRefresh) messageRef.current.success('邮件列表已刷新');
+      } catch (error) {
+        messageRef.current.error(`加载邮件失败：${error.message}`);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [emailId, folder, page, pageSize],
+  );
 
   useEffect(() => {
-    setEmails([]);
-    setDetailMessageId('');
+    const scopeChanged = scopeRef.current.emailId !== emailId || scopeRef.current.folder !== folder;
+    scopeRef.current = { emailId, folder };
+    if (scopeChanged) {
+      setDetailMessageId('');
+      if (page !== 1) {
+        setPage(1);
+        return;
+      }
+    }
     loadEmails(false);
-  }, [emailId, folder]);
+  }, [emailId, folder, page, pageSize, loadEmails]);
 
   const filteredEmails = useMemo(() => filterEmails(emails, filters), [emails, filters]);
   const markEmailRead = useCallback((messageId) => {
@@ -251,7 +269,10 @@ export function EmailsPage({ emailId, onPickAccount }) {
           </Space>
           <Segmented
             value={folder}
-            onChange={setFolder}
+            onChange={(value) => {
+              setFolder(value);
+              setPage(1);
+            }}
             options={[
               { label: '全部', value: 'all' },
               { label: '收件箱', value: 'inbox' },
@@ -259,6 +280,7 @@ export function EmailsPage({ emailId, onPickAccount }) {
             ]}
           />
           <Space wrap className="stats-row">
+            <Statistic title="邮件总数" value={total} />
             <Statistic title="本页邮件" value={stats.total} />
             <Statistic title="未读" value={stats.unread} />
             <Statistic title="今日" value={stats.today} />
@@ -273,7 +295,7 @@ export function EmailsPage({ emailId, onPickAccount }) {
         loading={loading}
         search={false}
         cardBordered
-        pagination={{ pageSize: 12, showSizeChanger: true }}
+        pagination={false}
         toolbar={{
           title: '邮件列表',
           actions: [
@@ -349,6 +371,18 @@ export function EmailsPage({ emailId, onPickAccount }) {
               导出
             </Button>,
           ],
+        }}
+      />
+      <Pagination
+        current={page}
+        pageSize={pageSize}
+        total={total}
+        showSizeChanger
+        pageSizeOptions={[10, 20, 50, 100]}
+        showTotal={(value) => `共 ${value} 封`}
+        onChange={(nextPage, nextPageSize) => {
+          setPage(nextPageSize === pageSize ? nextPage : 1);
+          setPageSize(nextPageSize);
         }}
       />
       <EmailDetailDrawer

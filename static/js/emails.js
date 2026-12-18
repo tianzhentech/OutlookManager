@@ -446,7 +446,7 @@ async function loadEmails(forceRefresh = false) {
 
     } catch (error) {
         if (accountInRequest === currentAccount) {
-            emailsList.innerHTML = '<div class="error">❌ 加载失败: ' + error.message + '</div>';
+            emailsList.innerHTML = '<div class="error">❌ 加载失败: ' + escapeHtml(error.message) + '</div>';
             showNotification('加载邮件失败: ' + error.message, 'error');
         }
     } finally {
@@ -549,6 +549,9 @@ function renderFilteredEmails() {
     }
 
     emailsList.innerHTML = filteredEmails.map(email => createEmailItem(email)).join('');
+    emailsList.querySelectorAll('.email-item[data-message-id]').forEach((item) => {
+        item.addEventListener('click', () => showEmailDetail(item.dataset.messageId));
+    });
 }
 
 function clearFilters() {
@@ -572,15 +575,15 @@ function createEmailItem(email) {
     const readIcon = email.is_read ? '📖' : '📧';
 
     return `
-        <div class="email-item ${unreadClass}" onclick="showEmailDetail('${email.message_id}')">
-            <div class="email-avatar">${email.sender_initial}</div>
+        <div class="email-item ${unreadClass}" data-message-id="${escapeHtml(email.message_id)}">
+            <div class="email-avatar">${escapeHtml(email.sender_initial)}</div>
             <div class="email-content">
                 <div class="email-header">
-                    <div class="email-subject">${email.subject || '(无主题)'}</div>
-                    <div class="email-date">${formatEmailDate(email.date)}</div>
+                    <div class="email-subject">${escapeHtml(email.subject || '(无主题)')}</div>
+                    <div class="email-date">${escapeHtml(formatEmailDate(email.date))}</div>
                 </div>
-                <div class="email-from">${readIcon} ${email.from_email} ${attachmentIcon}</div>
-                <div class="email-preview">文件夹: ${email.folder} | 点击查看详情</div>
+                <div class="email-from">${readIcon} ${escapeHtml(email.from_email)} ${attachmentIcon}</div>
+                <div class="email-preview">文件夹: ${escapeHtml(email.folder)} | 点击查看详情</div>
             </div>
         </div>
     `;
@@ -597,21 +600,21 @@ async function showEmailDetail(messageId) {
     document.getElementById('emailModalContent').innerHTML = '<div class="loading">正在加载邮件详情...</div>';
 
     try {
-        const data = await apiRequest(`/emails/${encodeURIComponent(currentAccount)}/${messageId}`);
+        const data = await apiRequest(`/emails/${encodeURIComponent(currentAccount)}/${encodeURIComponent(messageId)}`);
 
         document.getElementById('emailModalTitle').textContent = data.subject || '(无主题)';
         document.getElementById('emailModalContent').innerHTML = `
             <div class="email-detail-meta">
-                <p><strong>发件人:</strong> ${data.from_email}</p>
-                <p><strong>收件人:</strong> ${data.to_email}</p>
-                <p><strong>日期:</strong> ${formatEmailDate(data.date)} (${new Date(data.date).toLocaleString()})</p>
-                <p class="email-id-line"><strong>邮件ID:</strong><span class="email-id-value">${data.message_id}</span></p>
+                <p><strong>发件人:</strong> ${escapeHtml(data.from_email)}</p>
+                <p><strong>收件人:</strong> ${escapeHtml(data.to_email)}</p>
+                <p><strong>日期:</strong> ${escapeHtml(formatEmailDate(data.date))} (${escapeHtml(new Date(data.date).toLocaleString())})</p>
+                <p class="email-id-line"><strong>邮件ID:</strong><span class="email-id-value">${escapeHtml(data.message_id)}</span></p>
             </div>
             ${renderEmailContent(data)}
         `;
 
     } catch (error) {
-        document.getElementById('emailModalContent').innerHTML = '<div class="error">加载失败: ' + error.message + '</div>';
+        document.getElementById('emailModalContent').innerHTML = '<div class="error">加载失败: ' + escapeHtml(error.message) + '</div>';
     }
 }
 
@@ -624,8 +627,6 @@ function renderEmailContent(email) {
     }
 
     if (hasHtml) {
-        const sanitizedHtml = email.body_html.replace(/"/g, '&quot;');
-
         return `
             <div class="email-content-tabs">
                 <button class="content-tab active" onclick="showEmailContentTab('html', this)">HTML视图</button>
@@ -635,14 +636,14 @@ function renderEmailContent(email) {
 
             <div class="email-content-body">
                 <div id="htmlContent">
-                    <iframe srcdoc="${sanitizedHtml}" style="width: 100%; min-height: 400px; border: none;" sandbox="allow-same-origin"></iframe>
+                    <iframe srcdoc="${escapeHtml(email.body_html)}" style="width: 100%; min-height: 400px; border: none;" sandbox=""></iframe>
                 </div>
-                ${hasPlain ? `<div id="plainContent" class="hidden"><pre>${email.body_plain}</pre></div>` : ''}
-                <div id="rawContent" class="hidden"><pre style="background: #1e293b; color: #e2e8f0; padding: 16px; border-radius: 6px; overflow-x: auto; font-size: 12px;">${email.body_html.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre></div>
+                ${hasPlain ? `<div id="plainContent" class="hidden"><pre>${escapeHtml(email.body_plain)}</pre></div>` : ''}
+                <div id="rawContent" class="hidden"><pre style="background: #1e293b; color: #e2e8f0; padding: 16px; border-radius: 6px; overflow-x: auto; font-size: 12px;">${escapeHtml(email.body_html)}</pre></div>
             </div>
         `;
     } else {
-        return `<div class="email-content-body"><pre>${email.body_plain}</pre></div>`;
+        return `<div class="email-content-body"><pre>${escapeHtml(email.body_plain)}</pre></div>`;
     }
 }
 

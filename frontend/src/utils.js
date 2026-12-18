@@ -39,8 +39,21 @@ export function looksLikeRefreshToken(value) {
   return value.startsWith('M.') || value.length > 40;
 }
 
+export function parseWebPathname(pathname) {
+  const rawPath = String(pathname || '').replace(/^\/web\//, '');
+  const detailMarker = '/detail/';
+  const detailIndex = rawPath.indexOf(detailMarker);
+  const credentialPath = detailIndex >= 0 ? rawPath.slice(0, detailIndex) : rawPath;
+  const messageId = detailIndex >= 0 ? rawPath.slice(detailIndex + detailMarker.length) : '';
+  return {
+    credentialPath,
+    messageId,
+  };
+}
+
 export function parseBatchAccountLine(line) {
-  const parts = line.split('----').map((part) => part.trim());
+  const normalized = String(line || '').replace(/^\uFEFF/, '');
+  const parts = normalized.split('----').map((part) => part.trim());
   if (parts.length !== 4 || parts.some((part) => !part)) {
     return {
       ok: false,
@@ -89,6 +102,14 @@ export function downloadText(filename, content, type = 'text/plain;charset=utf-8
   URL.revokeObjectURL(url);
 }
 
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(text)) {
+    text = `'${text}`;
+  }
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
 export function emailCsv(emails) {
   const headers = ['主题', '发件人', '日期', '文件夹', '是否已读', '是否有附件'];
   const rows = emails.map((email) => [
@@ -100,7 +121,5 @@ export function emailCsv(emails) {
     email.has_attachments ? '有附件' : '无附件',
   ]);
 
-  return [headers, ...rows]
-    .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-    .join('\n');
+  return [headers, ...rows].map((row) => row.map((cell) => csvCell(cell)).join(',')).join('\n');
 }

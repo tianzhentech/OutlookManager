@@ -29,15 +29,15 @@ COPY docker-entrypoint.sh .
 # 设置启动脚本权限
 RUN chmod +x docker-entrypoint.sh
 
-# 创建数据目录用于持久化存储
-RUN mkdir -p /app/data && chown 777 /app/data
+# 创建数据目录用于持久化存储。chown 的参数是用户，不是权限位。
+RUN mkdir -p /app/data && chmod 777 /app/data
 
 # 暴露端口
 EXPOSE 8000
 
 # 健康检查
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
-    CMD python -c "import requests; requests.get('http://localhost:8000/api')" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)" || exit 1
 
 # 启动命令
 CMD ["./docker-entrypoint.sh"] 

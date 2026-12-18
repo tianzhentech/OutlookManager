@@ -246,8 +246,24 @@ function looksLikeRefreshToken(value) {
     return value.startsWith('M.') || value.length > 40;
 }
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function accountStatusText(status) {
+    if (status === 'active') return '正常';
+    if (status === 'expired') return 'RT过期';
+    return '异常';
+}
+
 function parseBatchAccountLine(line) {
-    const parts = line.split('----').map(p => p.trim());
+    const normalized = String(line || '').replace(/^\uFEFF/, '');
+    const parts = normalized.split('----').map(p => p.trim());
     if (parts.length !== 4 || parts.some(part => !part)) {
         return {
             ok: false,
@@ -547,7 +563,7 @@ async function loadAccounts(page = 1, resetSearch = false) {
             // 生成标签HTML
             const tagsHtml = account.tags && account.tags.length > 0 
                 ? `<div class="account-tags">${account.tags.map(tag => 
-                    `<span class="account-tag">${tag}</span>`).join('')}</div>` 
+                    `<span class="account-tag">${escapeHtml(tag)}</span>`).join('')}</div>` 
                 : '';
 
             const atExpires = formatTokenExpiry(account.access_token_expires_at);
@@ -558,24 +574,25 @@ async function loadAccounts(page = 1, resetSearch = false) {
             const pinBtnIcon = isPinned ? '📌' : '📍';
             const pinBtnLabel = isPinned ? '取消挂载' : '挂到左侧';
                 
+            const safeEmail = escapeHtml(account.email_id);
             return `
-                <div class="account-item" onclick="openAccountEmailsInChildWindow('${account.email_id}')" oncontextmenu="showAccountContextMenu(event, '${account.email_id}')">
+                <div class="account-item" data-email-id="${safeEmail}">
                     <div class="account-info">
-                        <div class="account-avatar">${account.email_id.charAt(0).toUpperCase()}</div>
+                        <div class="account-avatar">${safeEmail.charAt(0).toUpperCase()}</div>
                         <div class="account-details">
-                            <h4>${account.email_id}</h4>
-                            <p>状态: ${account.status === 'active' ? '正常' : '异常'} | 协议: ${(account.auth_mode || 'imap').toUpperCase()}</p>
+                            <h4>${safeEmail}</h4>
+                            <p>状态: ${accountStatusText(account.status)} | 协议: ${escapeHtml((account.auth_mode || 'imap').toUpperCase())}</p>
                             <p class="account-token-meta">AT过期: ${atExpires} | RT过期: ${rtExpires}</p>
                             ${account.quick_link ? `<p class="account-token-meta">快捷链接: <span class="email-copyable">${escapeHtml(account.quick_link)}</span></p>` : ''}
                             ${tagsHtml}
                         </div>
                     </div>
                     <div class="account-actions" onclick="event.stopPropagation()">
-                        <button class="btn btn-primary btn-sm" onclick="openAccountEmailsInChildWindow('${account.email_id}', event)">
+                        <button class="btn btn-primary btn-sm" data-action="open-emails" data-email-id="${safeEmail}">
                             <span>📧</span>
                             查看邮件
                         </button>
-                        <button class="${pinBtnClass}" onclick="toggleAccountPinned('${account.email_id}', event)">
+                        <button class="${pinBtnClass}" data-action="pin-account" data-email-id="${safeEmail}">
                             <span>${pinBtnIcon}</span>
                             ${pinBtnLabel}
                         </button>
@@ -583,19 +600,19 @@ async function loadAccounts(page = 1, resetSearch = false) {
                             <span>🔗</span>
                             复制快捷链接
                         </button>` : ''}
-                        <button class="btn btn-secondary btn-sm" onclick="openAccountInfoModal('${account.email_id}', event)">
+                        <button class="btn btn-secondary btn-sm" data-action="account-info" data-email-id="${safeEmail}">
                             <span>🛠️</span>
                             账户信息
                         </button>
-                        <button class="btn btn-secondary btn-sm" onclick="editAccountTags('${account.email_id}', ${JSON.stringify(account.tags || [])})">
+                        <button class="btn btn-secondary btn-sm" data-action="edit-tags" data-email-id="${safeEmail}" data-tags="${escapeHtml(JSON.stringify(account.tags || []))}">
                             <span>🏷️</span>
                             管理标签
                         </button>
-                        <button class="btn btn-secondary btn-sm" id="${refreshBtnId}" onclick="refreshAccountToken('${account.email_id}', event)">
+                        <button class="btn btn-secondary btn-sm" id="${escapeHtml(refreshBtnId)}" data-action="refresh-token" data-email-id="${safeEmail}">
                             <span>🔁</span>
                             刷新RT
                         </button>
-                        <button class="btn btn-danger btn-sm" onclick="deleteAccount('${account.email_id}')">
+                        <button class="btn btn-danger btn-sm" data-action="delete-account" data-email-id="${safeEmail}">
                             <span>🗑️</span>
                             删除
                         </button>
@@ -603,12 +620,13 @@ async function loadAccounts(page = 1, resetSearch = false) {
                 </div>
             `;
         }).join('');
+        bindAccountListActions(accountsList);
         
         // 更新分页控件
         updateAccountsPagination();
 
     } catch (error) {
-        accountsList.innerHTML = '<div class="error">加载失败: ' + error.message + '</div>';
+        accountsList.innerHTML = '<div class="error">加载失败: ' + escapeHtml(error.message) + '</div>';
     }
 }
 
@@ -819,6 +837,39 @@ function showBatchResults(results, quickLinksText) {
 }
 
 
+function bindAccountListActions(accountsList) {
+    accountsList.querySelectorAll('.account-item[data-email-id]').forEach((item) => {
+        item.addEventListener('click', () => openAccountEmailsInChildWindow(item.dataset.emailId));
+        item.addEventListener('contextmenu', (event) => showAccountContextMenu(event, item.dataset.emailId));
+    });
+    accountsList.querySelectorAll('[data-action]').forEach((button) => {
+        button.addEventListener('click', (event) => {
+            event.stopPropagation();
+            const emailId = button.dataset.emailId;
+            const action = button.dataset.action;
+            if (action === 'open-emails') {
+                openAccountEmailsInChildWindow(emailId, event);
+            } else if (action === 'pin-account') {
+                toggleAccountPinned(emailId, event);
+            } else if (action === 'account-info') {
+                openAccountInfoModal(emailId, event);
+            } else if (action === 'edit-tags') {
+                let tags = [];
+                try {
+                    tags = JSON.parse(button.dataset.tags || '[]');
+                } catch (_error) {
+                    tags = [];
+                }
+                editAccountTags(emailId, tags);
+            } else if (action === 'refresh-token') {
+                refreshAccountToken(emailId, event);
+            } else if (action === 'delete-account') {
+                deleteAccount(emailId);
+            }
+        });
+    });
+}
+
 // 打开标签管理模态框
 function editAccountTags(emailId, tags) {
     currentEditAccount = emailId;
@@ -845,10 +896,13 @@ function renderCurrentTags() {
     
     tagsList.innerHTML = currentEditTags.map(tag => `
         <div class="tag-item">
-            <span class="tag-name">${tag}</span>
-            <button class="tag-delete" onclick="removeTag('${tag}')">×</button>
+            <span class="tag-name">${escapeHtml(tag)}</span>
+            <button class="tag-delete" data-tag="${escapeHtml(tag)}">×</button>
         </div>
     `).join('');
+    tagsList.querySelectorAll('.tag-delete').forEach((button) => {
+        button.addEventListener('click', () => removeTag(button.dataset.tag));
+    });
 }
 
 // 添加新标签

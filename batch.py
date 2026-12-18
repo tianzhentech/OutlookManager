@@ -11,11 +11,11 @@ Version: 1.0.0
 
 import asyncio
 import email
+import threading
 import imaplib
 import json
 import logging
 import re
-import socket
 import time
 from datetime import datetime
 from email.header import decode_header
@@ -118,7 +118,7 @@ class IMAPConnectionPool:
         self.max_connections = max_connections
         self.connections = {}  # {email: Queue of connections}
         self.connection_count = {}  # {email: active connection count}
-        self.lock = asyncio.Lock()
+        self.lock = threading.Lock()
         logger.info(f"Initialized IMAP connection pool with max_connections={max_connections}")
 
     async def _create_connection(self, email: str, access_token: str) -> imaplib.IMAP4_SSL:
@@ -136,14 +136,9 @@ class IMAPConnectionPool:
             Exception: 连接创建失败
         """
         try:
-            # 设置全局socket超时
-            socket.setdefaulttimeout(SOCKET_TIMEOUT)
-
-            # 创建SSL IMAP连接
-            imap_client = imaplib.IMAP4_SSL(IMAP_SERVER, IMAP_PORT)
-
-            # 设置连接超时
-            imap_client.sock.settimeout(CONNECTION_TIMEOUT)
+            imap_client = imaplib.IMAP4_SSL(IMAP_SERVER, IMAP_PORT, timeout=SOCKET_TIMEOUT)
+            if imap_client.sock:
+                imap_client.sock.settimeout(CONNECTION_TIMEOUT)
 
             # XOAUTH2认证
             auth_string = f"user={email}\x01auth=Bearer {access_token}\x01\x01".encode('utf-8')
@@ -156,113 +151,101 @@ class IMAPConnectionPool:
             logger.error(f"Failed to create IMAP connection for {email}: {e}")
             raise
 
-    async def get_connection(self, email: str, access_token: str) -> imaplib.IMAP4_SSL:
-        """
-        获取IMAP连接（从池中复用或创建新连接）
-
-        Args:
-            email: 邮箱地址
-            access_token: OAuth2访问令牌
-
-        Returns:
-            IMAP4_SSL: 可用的IMAP连接
-
-        Raises:
-            Exception: 无法获取连接
-        """
-        async with self.lock:
-            # 初始化邮箱的连接池
-            if email not in self.connections:
-                self.connections[email] = Queue(maxsize=self.max_connections)
-                self.connection_count[email] = 0
-
-            connection_queue = self.connections[email]
-
-            # 尝试从池中获取现有连接
+    def _discard_connection(self, connection: imaplib.IMAP4_SSL) -> None:
+        try:
+            connection.logout()
+        except Exception:
             try:
-                connection = connection_queue.get_nowait()
-                # 测试连接有效性
-                try:
-                    connection.noop()
-                    logger.debug(f"Reused existing IMAP connection for {email}")
-                    return connection
-                except Exception:
-                    # 连接已失效，需要创建新连接
-                    logger.debug(f"Existing connection invalid for {email}, creating new one")
-                    self.connection_count[email] -= 1
-            except Empty:
-                # 池中没有可用连接
+                connection.shutdown()
+            except Exception:
                 pass
 
-            # 检查是否可以创建新连接
-            if self.connection_count[email] < self.max_connections:
-                connection = await self._create_connection(email, access_token)
-                self.connection_count[email] += 1
-                return connection
-            else:
-                # 达到最大连接数，等待可用连接
-                logger.warning(f"Max connections ({self.max_connections}) reached for {email}, waiting...")
+    async def get_connection(self, email: str, access_token: str) -> imaplib.IMAP4_SSL:
+        """获取 IMAP 连接。等待和建连都不持有锁，关闭全部连接也不会递归抢锁。"""
+        deadline = time.monotonic() + 30
+        while True:
+            with self.lock:
+                if email not in self.connections:
+                    self.connections[email] = Queue(maxsize=self.max_connections)
+                    self.connection_count[email] = 0
+                connection_queue = self.connections[email]
+                reused = None
+                while True:
+                    try:
+                        candidate = connection_queue.get_nowait()
+                    except Empty:
+                        break
+                    try:
+                        candidate.noop()
+                        reused = candidate
+                        break
+                    except Exception:
+                        self.connection_count[email] = max(0, self.connection_count[email] - 1)
+                        self._discard_connection(candidate)
+                if reused is not None:
+                    return reused
+                create_new = self.connection_count[email] < self.max_connections
+                if create_new:
+                    self.connection_count[email] += 1
+
+            if create_new:
                 try:
-                    return connection_queue.get(timeout=30)
-                except Exception as e:
-                    logger.error(f"Timeout waiting for connection for {email}: {e}")
+                    return await self._create_connection(email, access_token)
+                except Exception:
+                    with self.lock:
+                        self.connection_count[email] = max(0, self.connection_count.get(email, 1) - 1)
                     raise
 
-    async def return_connection(self, email: str, connection: imaplib.IMAP4_SSL) -> None:
-        """
-        归还连接到池中
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"Timeout waiting for IMAP connection for {email}")
+            try:
+                connection = connection_queue.get(timeout=min(0.2, remaining))
+            except Empty:
+                continue
+            try:
+                connection.noop()
+                return connection
+            except Exception:
+                with self.lock:
+                    self.connection_count[email] = max(0, self.connection_count.get(email, 1) - 1)
+                self._discard_connection(connection)
 
-        Args:
-            email: 邮箱地址
-            connection: 要归还的IMAP连接
-        """
+    async def return_connection(self, email: str, connection: imaplib.IMAP4_SSL) -> None:
+        """归还连接到池中。失效连接会关闭，避免占住连接名额。"""
         if email not in self.connections:
             logger.warning(f"Attempting to return connection for unknown email: {email}")
+            self._discard_connection(connection)
             return
 
         try:
-            # 测试连接状态
             connection.noop()
-            # 连接有效，归还到池中
             self.connections[email].put_nowait(connection)
             logger.debug(f"Successfully returned IMAP connection for {email}")
         except Exception as e:
-            # 连接已失效，减少计数并丢弃
-            async with self.lock:
+            with self.lock:
                 if email in self.connection_count:
                     self.connection_count[email] = max(0, self.connection_count[email] - 1)
+            self._discard_connection(connection)
             logger.debug(f"Discarded invalid connection for {email}: {e}")
 
     async def close_all_connections(self, email: str = None) -> None:
-        """
-        关闭所有连接
-
-        Args:
-            email: 指定邮箱地址，如果为None则关闭所有邮箱的连接
-        """
-        async with self.lock:
-            if email:
-                # 关闭指定邮箱的所有连接
-                if email in self.connections:
-                    closed_count = 0
-                    while not self.connections[email].empty():
-                        try:
-                            conn = self.connections[email].get_nowait()
-                            conn.logout()
-                            closed_count += 1
-                        except Exception as e:
-                            logger.debug(f"Error closing connection: {e}")
-
-                    self.connection_count[email] = 0
-                    logger.info(f"Closed {closed_count} connections for {email}")
-            else:
-                # 关闭所有邮箱的连接
-                total_closed = 0
-                for email_key in list(self.connections.keys()):
-                    count_before = self.connection_count.get(email_key, 0)
-                    await self.close_all_connections(email_key)
-                    total_closed += count_before
-                logger.info(f"Closed total {total_closed} connections for all accounts")
+        """关闭池中的空闲连接，不在持锁时递归调用自己。"""
+        with self.lock:
+            emails = [email] if email else list(self.connections.keys())
+            to_close = []
+            for email_key in emails:
+                connection_queue = self.connections.get(email_key)
+                if connection_queue is None:
+                    continue
+                while True:
+                    try:
+                        to_close.append(connection_queue.get_nowait())
+                    except Empty:
+                        break
+                self.connection_count[email_key] = 0
+        for connection in to_close:
+            self._discard_connection(connection)
 
 
 # ============================================================================
