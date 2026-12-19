@@ -2071,10 +2071,10 @@ def decode_header_value(header_value: str) -> str:
             else:
                 decoded_string += str(part)
 
-        return decoded_string.strip()
+        return re.sub(r"\s+", " ", decoded_string).strip()
     except Exception as e:
         logger.warning(f"Failed to decode header value '{header_value}': {e}")
-        return str(header_value) if header_value else ""
+        return re.sub(r"\s+", " ", str(header_value)).strip() if header_value else ""
 
 
 def decode_message_part(part: email.message.Message) -> str:
@@ -2988,15 +2988,21 @@ async def list_emails_imap(
     return await asyncio.to_thread(_sync_list_emails)
 
 
+def format_graph_sender(from_obj: Optional[Dict[str, Any]]) -> str:
+    info = (from_obj or {}).get("emailAddress") or {}
+    name = re.sub(r"\s+", " ", str(info.get("name") or "")).strip()
+    address = str(info.get("address") or "").strip() or "(Unknown Sender)"
+    if name and name.lower() != address.lower():
+        safe_name = name.replace("<", "").replace(">", "").replace('"', "")
+        return f"{safe_name} <{address}>"
+    return address
+
+
 def graph_message_to_email_item(message: Dict[str, Any], folder_label: str) -> Optional[EmailItem]:
     raw_message_id = message.get("id")
     if not raw_message_id:
         return None
-    from_email = (
-        (message.get("from") or {})
-        .get("emailAddress", {})
-        .get("address", "(Unknown Sender)")
-    )
+    from_email = format_graph_sender(message.get("from"))
     sender_initial = "?"
     email_match = re.search(r"([a-zA-Z])", from_email or "")
     if email_match:
@@ -3231,11 +3237,7 @@ async def get_email_details_graph(credentials: AccountCredentials, message_id: s
             response.raise_for_status()
             data = response.json()
 
-            from_email = (
-                data.get("from", {})
-                .get("emailAddress", {})
-                .get("address", "(Unknown Sender)")
-            )
+            from_email = format_graph_sender(data.get("from"))
             recipients = data.get("toRecipients") or []
             to_email = ", ".join(
                 item.get("emailAddress", {}).get("address", "")

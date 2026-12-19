@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Empty, Form, Input, Modal, Select } from 'antd';
 import { apiRequest, buildQuery } from '../api.js';
 import { PillPager } from '../PillPager.jsx';
@@ -126,13 +126,22 @@ function AccountEditModal({ emailId, open, onClose, onSaved }) {
 
 function RowMenu({ emailId, open, onToggle, onEdit, onRefresh, onDelete }) {
   const { mounted, leaving } = usePresence(open, 160);
+  const buttonRef = useRef(null);
+  const [dropUp, setDropUp] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const rect = buttonRef.current?.getBoundingClientRect();
+    setDropUp(Boolean(rect && window.innerHeight - rect.bottom < 168));
+  }, [open]);
+
   return (
     <div className="row-menu">
-      <button className="icon-btn" type="button" aria-label="更多操作" onClick={onToggle}>
+      <button ref={buttonRef} className="icon-btn" type="button" aria-label="更多操作" onClick={onToggle}>
         <MoreIcon />
       </button>
       {mounted ? (
-        <div className={`row-menu-pop ${leaving ? 'is-leaving' : ''}`}>
+        <div className={`row-menu-pop ${dropUp ? 'is-drop-up' : ''} ${leaving ? 'is-leaving' : ''}`}>
           <button
             type="button"
             onClick={() => {
@@ -371,7 +380,7 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
         </button>
       </div>
 
-      <section className="inset-group">
+      <section className="inset-group account-panel">
         {loading ? <div className="empty-state muted-line">正在加载账户…</div> : null}
         {!loading && !accounts.length ? (
           <div className="empty-state">

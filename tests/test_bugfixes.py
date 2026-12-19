@@ -383,6 +383,10 @@ def test_merged_mailbox_page_is_global_date_order():
 
 def test_header_and_body_decoding_cover_empty_and_chinese_mail():
     assert main.decode_header_value("=?utf-8?B?5Lit5paH5Li76aKY?=") == "中文主题"
+    assert (
+        main.decode_header_value("Microsoft account team\r\n <account-security-noreply@accountprotection.microsoft.com>")
+        == "Microsoft account team <account-security-noreply@accountprotection.microsoft.com>"
+    )
     assert main.imap_meta_has_attachment(b'BODYSTRUCTURE ("ATTACHMENT" ("FILENAME" "a.txt"))') is True
     assert main.imap_meta_has_attachment(b'BODYSTRUCTURE ("TEXT" "PLAIN")') is False
 
@@ -432,7 +436,7 @@ def test_static_mail_renderer_escapes_html():
 
 def test_frontend_parser_and_csv(tmp_path):
     script = r"""
-import { emailCsv, parseBatchAccountLine, parseCredentialPaste, parseQuickRetrievalTarget, parseWebPathname, extractVerificationCodes } from './frontend/src/utils.js';
+import { emailCsv, parseBatchAccountLine, parseCredentialPaste, parseQuickRetrievalTarget, parseSender, parseWebPathname, extractVerificationCodes } from './frontend/src/utils.js';
 
 const parsed = parseBatchAccountLine('\uFEFFuser@outlook.com----p@ss word----M.' + 'x'.repeat(50) + '----12345678-1234-1234-1234-123456789abc');
 if (!parsed.ok || parsed.email !== 'user@outlook.com' || parsed.password !== 'p@ss word') {
@@ -453,6 +457,25 @@ if (parseQuickRetrievalTarget('https://ms.zectai.com/key=abc?MailPWD=pw') !== 'h
 }
 if (extractVerificationCodes('您的验证码是 482193')[0] !== '482193') {
   throw new Error('otp parse failed');
+}
+if (extractVerificationCodes('New sign-in to your OpenAI account', 'OpenAI will never ask you to share a verification code with anyone. 3180 18th St San Francisco CA 94110').length) {
+  throw new Error('address numbers should not be treated as OTP');
+}
+
+const senderCases = [
+  ['Microsoft account team <account-security-noreply@accountprotection.microsoft.com>', 'Microsoft account team', 'account-security-noreply@accountprotection.microsoft.com'],
+  ['"Microsoft account team" <account-security-noreply@accountprotection.microsoft.com>', 'Microsoft account team', 'account-security-noreply@accountprotection.microsoft.com'],
+  ["'Microsoft account team' <account-security-noreply@accountprotection.microsoft.com>", 'Microsoft account team', 'account-security-noreply@accountprotection.microsoft.com'],
+  ['Microsoft account team<account-security-noreply@accountprotection.microsoft.com>', 'Microsoft account team', 'account-security-noreply@accountprotection.microsoft.com'],
+  ['Microsoft account team <account-security-noreply@accountprotection.microsoft.com', 'Microsoft account team', 'account-security-noreply@accountprotection.microsoft.com'],
+      ['Microsoft account team\n <account-security-noreply@accountprotection.microsoft.com>', 'Microsoft account team', 'account-security-noreply@accountprotection.microsoft.com'],
+  ['noreply@example.com', 'noreply@example.com', 'noreply@example.com'],
+];
+for (const [raw, name, address] of senderCases) {
+  const parsed = parseSender(raw);
+  if (parsed.name !== name || parsed.address !== address) {
+    throw new Error(JSON.stringify({ raw, parsed, name, address }));
+  }
 }
 
 const csv = emailCsv([{

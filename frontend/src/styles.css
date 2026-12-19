@@ -5,8 +5,11 @@ html[data-theme="light"] {
   --surface-solid: #ffffff;
   --surface-2: rgba(0, 0, 0, 0.045);
   --text: #1d1d1f;
-  --text-secondary: #6e6e73;
-  --text-tertiary: #86868b;
+  --text-secondary: #515154;
+  --text-tertiary: #636366;
+  --blue-ink: #0066cc;
+  --blue-soft: #e8f3ff;
+  --blue-soft-hover: #d6ebff;
   --blue: #007aff;
   --green: #34c759;
   --orange: #ff9500;
@@ -28,8 +31,11 @@ html[data-theme="dark"] {
   --surface-solid: #141416;
   --surface-2: rgba(255, 255, 255, 0.06);
   --text: #f5f5f7;
-  --text-secondary: #a1a1a6;
-  --text-tertiary: #8e8e93;
+  --text-secondary: #c7c7cc;
+  --text-tertiary: #aeaeb2;
+  --blue-ink: #64d2ff;
+  --blue-soft: rgba(10, 132, 255, 0.18);
+  --blue-soft-hover: rgba(10, 132, 255, 0.28);
   --blue: #0a84ff;
   --green: #30d158;
   --orange: #ff9f0a;
@@ -63,7 +69,7 @@ html[data-theme="dark"] {
 html, body, #root {
   min-height: 100%;
   margin: 0;
-  height: auto;
+  height: 100%;
 }
 
 html {
@@ -207,10 +213,10 @@ button, input, textarea, select { font-family: inherit; }
   min-width: 36px;
   padding: 0 12px;
   border-radius: 999px;
-  color: var(--text-secondary);
+  color: var(--text);
   background: var(--surface-2);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   transition: transform 120ms ease, background-color 150ms ease, border-color 150ms ease, color 150ms ease;
 }
 
@@ -221,13 +227,16 @@ button, input, textarea, select { font-family: inherit; }
 }
 
 .ghost-btn {
-  background: transparent;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
 }
 
 .quiet-btn:hover,
 .icon-btn:hover,
-.copy-pill:hover,
-.ghost-btn:hover { color: var(--text); background: var(--surface-2); }
+.ghost-btn:hover { color: var(--text); background: color-mix(in srgb, var(--surface-2) 70%, var(--text) 8%); }
+
+.copy-pill:hover { color: var(--blue-ink); background: var(--blue-soft-hover); }
 
 .danger-btn { color: var(--red); }
 .danger-btn:hover { background: rgba(255, 59, 48, 0.12); }
@@ -338,6 +347,7 @@ button, input, textarea, select { font-family: inherit; }
 
 .surface-card { padding: 16px; }
 .inset-group { overflow: hidden; }
+.inset-group.account-panel { overflow: visible; }
 
 .inset-row {
   display: flex;
@@ -377,9 +387,10 @@ button, input, textarea, select { font-family: inherit; }
   min-height: var(--control-h);
   height: var(--control-h);
   padding: 0 10px 0 14px;
+  border: 1px solid var(--hairline);
   border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--text-tertiary);
+  background: var(--surface);
+  color: var(--text-secondary);
 }
 
 .search-pill input {
@@ -392,16 +403,19 @@ button, input, textarea, select { font-family: inherit; }
   font-size: 16px;
 }
 
+.search-pill input::placeholder { color: var(--text-tertiary); opacity: 1; }
+
 .search-clear {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  color: var(--text-tertiary);
-  background: rgba(0, 0, 0, 0.08);
-  font-size: 14px;
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.12);
+  font-size: 15px;
+  font-weight: 600;
   line-height: 1;
 }
 
@@ -463,8 +477,8 @@ html[data-theme="dark"] .tone-success { color: #30d158; }
 html[data-theme="dark"] .tone-warning { color: #ff9f0a; }
 
 .copy-pill {
-  color: var(--text-secondary);
-  background: transparent;
+  color: var(--blue-ink);
+  background: var(--blue-soft);
 }
 
 .copy-pill.is-copied {
@@ -474,10 +488,29 @@ html[data-theme="dark"] .tone-warning { color: #ff9f0a; }
 
 html[data-theme="dark"] .copy-pill.is-copied { color: #30d158; }
 
+.mailbox-shell {
+  height: 100dvh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.mailbox-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: calc(16px + var(--safe-bottom));
+}
+
 .quick-mailbox {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  flex: 1;
+  min-height: 0;
 }
 
 .mail-toolbar {
@@ -499,8 +532,8 @@ html[data-theme="dark"] .copy-pill.is-copied { color: #30d158; }
 .mail-split {
   display: grid;
   grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  flex: 1 1 auto;
   min-height: 520px;
-  max-height: calc(100dvh - 210px);
   overflow: hidden;
 }
 
@@ -514,6 +547,7 @@ html[data-theme="dark"] .copy-pill.is-copied { color: #30d158; }
 }
 
 .mail-split-list {
+  min-height: 0;
   border-right: 1px solid var(--separator);
   overflow: auto;
   overflow-x: hidden;
@@ -521,6 +555,7 @@ html[data-theme="dark"] .copy-pill.is-copied { color: #30d158; }
 
 .mail-split-read {
   min-width: 0;
+  min-height: 0;
   padding: 22px 24px;
   overflow: auto;
   overflow-x: hidden;
@@ -591,6 +626,9 @@ html[data-theme="dark"] .mail-row:hover { background: rgba(255, 255, 255, 0.035)
 }
 
 .mail-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
   padding: 0;
   animation: pane-in 160ms var(--ease-out);
 }
@@ -656,14 +694,20 @@ html[data-theme="dark"] .mail-row:hover { background: rgba(255, 255, 255, 0.035)
 }
 
 .mail-format-toggle {
-  color: var(--text-tertiary);
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--blue-ink);
+  background: var(--blue-soft);
   font-size: 12px;
-  font-weight: 500;
-  padding: 0;
-  transition: color 150ms ease;
+  font-weight: 600;
+  transition: color 150ms ease, background-color 150ms ease;
 }
 
-.mail-format-toggle:hover { color: var(--text); }
+.mail-format-toggle:hover {
+  color: var(--blue-ink);
+  background: var(--blue-soft-hover);
+}
 
 .inline-code-row {
   display: flex;
@@ -730,25 +774,29 @@ html[data-theme="dark"] .mail-row:hover { background: rgba(255, 255, 255, 0.035)
 .email-html-frame,
 .plain-email {
   width: 100%;
-  min-height: 140px;
-  height: 200px;
+  min-height: 160px;
   margin-top: 4px;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
 
+.email-html-frame {
+  display: block;
+  flex: 0 0 auto;
+  background: #fff;
+}
+
 html[data-theme="dark"] .email-html-frame {
   background: #fff;
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .plain-email {
   height: auto;
-  max-height: 560px;
-  overflow: auto;
-  overflow-x: hidden;
-  padding: 4px 0 0;
+  max-height: none;
+  overflow: visible;
+  padding: 4px 0 12px;
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--text);
@@ -929,7 +977,18 @@ html[data-theme="dark"] .email-html-frame {
   font-size: 12px;
 }
 
-.latest-copy { margin-top: 0; min-width: 0; }
+.latest-copy {
+  margin-top: 0;
+  min-width: 0;
+  color: var(--blue-ink);
+  background: var(--blue-soft);
+  font-weight: 650;
+}
+
+.latest-copy:hover {
+  color: var(--blue-ink);
+  background: var(--blue-soft-hover);
+}
 
 .folder-toggle {
   display: inline-flex;
@@ -947,9 +1006,9 @@ html[data-theme="dark"] .email-html-frame {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   transition: background-color 150ms ease, color 150ms ease;
 }
@@ -957,6 +1016,7 @@ html[data-theme="dark"] .email-html-frame {
 .folder-toggle button.is-active {
   color: var(--text);
   background: var(--surface-solid);
+  box-shadow: 0 0 0 1px var(--hairline);
 }
 
 .retry-alert {
@@ -1050,10 +1110,10 @@ html[data-theme="dark"] .email-html-frame {
   padding: 0 12px;
   border: 0;
   border-radius: 999px;
-  color: var(--text-secondary);
+  color: var(--text);
   background: var(--surface-2);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
   transition: transform 120ms ease, background-color 150ms ease, color 150ms ease;
 }
@@ -1076,6 +1136,8 @@ html[data-theme="dark"] .email-html-frame {
   right: 0;
   z-index: 50;
   width: min(300px, calc(100vw - 32px));
+  max-height: min(70dvh, 420px);
+  overflow: auto;
   padding: 10px;
   border: 1px solid var(--hairline);
   border-radius: 14px;
@@ -1205,12 +1267,18 @@ html[data-theme="dark"] .email-html-frame {
 .mail-drawer {
   top: 0;
   right: 0;
+  display: flex;
+  flex-direction: column;
   width: min(920px, 100vw);
   height: 100dvh;
-  overflow: auto;
-  overflow-x: hidden;
-  padding: 12px 16px 28px;
+  overflow: hidden;
+  padding: 12px 16px 16px;
   border-left: 1px solid var(--hairline);
+}
+
+.mail-drawer .quick-mailbox {
+  flex: 1;
+  min-height: 0;
 }
 
 .mail-drawer.is-mobile,
@@ -1344,19 +1412,33 @@ html[data-theme="dark"] .account-row:hover { background: rgba(255, 255, 255, 0.0
 .account-row .ghost-btn,
 .account-row .icon-btn {
   margin-top: 0;
-  min-height: 32px;
-  height: 32px;
+  min-height: 36px;
+  height: 36px;
 }
 
 .account-row .copy-pill,
 .account-row .ghost-btn {
   min-width: 0;
-  padding: 0 10px;
-  background: transparent;
+  padding: 0 12px;
+}
+
+.account-row .copy-pill {
+  color: var(--blue-ink);
+  background: var(--blue-soft);
+}
+
+.account-row .ghost-btn {
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+html[data-theme="dark"] .account-row .ghost-btn {
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 .account-row .icon-btn {
-  width: 32px;
+  width: 36px;
 }
 
 .status-dot {
@@ -1381,16 +1463,16 @@ html[data-theme="dark"] .account-row:hover { background: rgba(255, 255, 255, 0.0
 
 .check-cell input {
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   margin: 0;
-  border: 1.5px solid rgba(60, 60, 67, 0.28);
+  border: 1.5px solid rgba(60, 60, 67, 0.55);
   border-radius: 4px;
   background: var(--surface-solid);
   cursor: pointer;
 }
 
-html[data-theme="dark"] .check-cell input { border-color: rgba(255, 255, 255, 0.28); }
+html[data-theme="dark"] .check-cell input { border-color: rgba(255, 255, 255, 0.52); }
 
 .check-cell input:checked {
   border-color: var(--blue);
@@ -1409,7 +1491,7 @@ html[data-theme="dark"] .check-cell input { border-color: rgba(255, 255, 255, 0.
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 20;
+  z-index: 40;
   min-width: 132px;
   padding: 4px;
   border: 1px solid var(--hairline);
@@ -1418,6 +1500,12 @@ html[data-theme="dark"] .check-cell input { border-color: rgba(255, 255, 255, 0.
   box-shadow: var(--shadow);
   transform-origin: top right;
   animation: pop-in 160ms var(--ease-out);
+}
+
+.row-menu-pop.is-drop-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform-origin: bottom right;
 }
 
 .row-menu-pop.is-leaving { animation: pop-out 140ms ease forwards; }
@@ -1472,11 +1560,13 @@ html[data-theme="dark"] .check-cell input { border-color: rgba(255, 255, 255, 0.
 }
 
 .batch-cancel {
+  min-height: 32px;
+  padding: 0 8px;
   border: 0;
   background: transparent;
-  color: var(--blue);
+  color: var(--blue-ink);
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 650;
   cursor: pointer;
 }
 
@@ -1508,7 +1598,7 @@ html[data-theme="dark"] .check-cell input { border-color: rgba(255, 255, 255, 0.
 
 .quick-mailbox.is-compact .mailbox-heading h1,
 .quick-mailbox.is-compact .mailbox-sheet-header h2 { font-size: 20px; }
-.quick-mailbox.is-compact .mail-split { min-height: 480px; max-height: calc(100dvh - 168px); }
+.quick-mailbox.is-compact .mail-split { min-height: 0; flex: 1 1 auto; }
 
 @media (max-width: 768px) {
   .app-nav-inner {
@@ -1628,6 +1718,17 @@ html[data-theme="dark"] .check-cell input { border-color: rgba(255, 255, 255, 0.
     grid-template-columns: 1fr;
     min-height: 0;
     max-height: none;
+    flex: 1 1 auto;
+  }
+
+  .mailbox-shell,
+  .mailbox-main,
+  .quick-mailbox {
+    overflow: auto;
+  }
+
+  .mail-sheet-body {
+    min-height: 0;
   }
 
   .mail-split-list { border-right: 0; }

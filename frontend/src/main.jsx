@@ -45,7 +45,7 @@ function ThemedRoot() {
         colorWarning: isDark ? '#FF9F0A' : '#FF9500',
         colorError: isDark ? '#FF453A' : '#FF3B30',
         colorText: isDark ? '#F5F5F7' : '#1D1D1F',
-        colorTextSecondary: isDark ? '#A1A1A6' : '#6E6E73',
+        colorTextSecondary: isDark ? '#C7C7CC' : '#515154',
         colorBgLayout: isDark ? '#09090B' : '#F5F5F7',
         colorBgContainer: isDark ? '#141416' : '#FFFFFF',
         colorBorder: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',

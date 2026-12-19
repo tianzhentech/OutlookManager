@@ -5,8 +5,8 @@ html[data-theme="light"] {
     --surface-solid: #ffffff;
     --surface-2: rgba(0, 0, 0, 0.045);
     --text: #1d1d1f;
-    --text-secondary: #6e6e73;
-    --text-tertiary: #86868b;
+    --text-secondary: #515154;
+    --text-tertiary: #636366;
     --blue: #007aff;
     --blue-press: #0066d6;
     --red: #ff3b30;
@@ -30,8 +30,8 @@ html[data-theme="dark"] {
     --surface-solid: #141416;
     --surface-2: rgba(255, 255, 255, 0.06);
     --text: #f5f5f7;
-    --text-secondary: #a1a1a6;
-    --text-tertiary: #8e8e93;
+    --text-secondary: #c7c7cc;
+    --text-tertiary: #aeaeb2;
     --blue: #0a84ff;
     --blue-press: #409cff;
     --red: #ff453a;
@@ -138,7 +138,7 @@ body.auth-page {
     justify-content: center;
     border: 0;
     border-radius: 999px;
-    color: var(--text-secondary);
+    color: var(--text);
     background: var(--surface-2);
     cursor: pointer;
     transition: transform 120ms ease, background-color 150ms ease, color 150ms ease;
@@ -233,7 +233,7 @@ html[data-theme="dark"] .theme-icon-moon { display: none; }
     align-items: center;
     justify-content: center;
     border: 0;
-    color: var(--text-tertiary);
+    color: var(--text-secondary);
     background: transparent;
     cursor: pointer;
 }

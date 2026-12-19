@@ -32,15 +32,44 @@ export function formatRelativeTime(value) {
   return formatEmailDate(value);
 }
 
+function senderInitial(value) {
+  const text = String(value || '').trim();
+  const match = text.match(/[A-Za-z0-9\u4e00-\u9fff]/);
+  return (match ? match[0] : text.slice(0, 1) || '?').toUpperCase();
+}
+
+function cleanSenderName(value) {
+  return String(value || '')
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/["']/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function parseSender(fromEmail) {
-  const raw = String(fromEmail || '').trim();
+  const raw = String(fromEmail || '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!raw) return { name: '未知发件人', address: '', initial: '?' };
-  const angled = raw.match(/^(.*)<([^>]+)>$/);
+
+  const angled = raw.match(/^(.*)<([^>]+)>\s*$/);
   if (angled) {
-    const name = angled[1].replace(/["']/g, '').trim() || angled[2];
-    return { name, address: angled[2].trim(), initial: name.slice(0, 1).toUpperCase() };
+    const address = angled[2].trim();
+    const name = cleanSenderName(angled[1]) || address;
+    return { name, address, initial: senderInitial(name) };
   }
-  return { name: raw, address: raw.includes('@') ? raw : '', initial: raw.slice(0, 1).toUpperCase() };
+
+  const truncated = raw.match(/^(.*)<([^>]*)$/);
+  if (truncated) {
+    const address = truncated[2].replace(/[>\s]+$/g, '').trim();
+    const name = cleanSenderName(truncated[1]) || address || raw;
+    return { name, address, initial: senderInitial(name) };
+  }
+
+  if (raw.includes('@')) {
+    return { name: raw, address: raw, initial: senderInitial(raw) };
+  }
+  return { name: raw, address: '', initial: senderInitial(raw) };
 }
 
 export function formatUpdatedAgo(timestamp) {
@@ -260,11 +289,17 @@ export function extractVerificationCodes(...sources) {
   }
 
   if (!found.length) {
-    const standalone = text.match(/\b(\d{4,8})\b/g) || [];
-    standalone.forEach((code) => {
-      if (code.length === 4 && Number(code) >= 1900 && Number(code) <= 2100) return;
-      if (/验证|verif|code|otp|确认|安全/i.test(text)) push(code);
-    });
+    const matcher = /\b(\d{4,8})\b/g;
+    let standalone = matcher.exec(text);
+    while (standalone) {
+      const code = standalone[1];
+      const yearLike = code.length === 4 && Number(code) >= 1900 && Number(code) <= 2100;
+      const window = text.slice(Math.max(0, standalone.index - 28), standalone.index);
+      if (!yearLike && /(?:验证码|校验码|动态码|确认码|安全码|verification code|one[-\s]?time(?:\s+password)?|\botp\b|\bcode\b)\s*(?:is|为|:|：)?\s*$/i.test(window)) {
+        push(code);
+      }
+      standalone = matcher.exec(text);
+    }
   }
 
   return found.slice(0, 3);
