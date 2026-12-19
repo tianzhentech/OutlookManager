@@ -430,7 +430,7 @@ def test_static_mail_renderer_escapes_html():
 
 def test_frontend_parser_and_csv(tmp_path):
     script = r"""
-import { emailCsv, parseBatchAccountLine, parseWebPathname } from './frontend/src/utils.js';
+import { emailCsv, parseBatchAccountLine, parseCredentialPaste, parseQuickRetrievalTarget, parseWebPathname, extractVerificationCodes } from './frontend/src/utils.js';
 
 const parsed = parseBatchAccountLine('\uFEFFuser@outlook.com----p@ss word----M.' + 'x'.repeat(50) + '----12345678-1234-1234-1234-123456789abc');
 if (!parsed.ok || parsed.email !== 'user@outlook.com' || parsed.password !== 'p@ss word') {
@@ -440,6 +440,17 @@ if (!parsed.ok || parsed.email !== 'user@outlook.com' || parsed.password !== 'p@
 const route = parseWebPathname('/web/user@outlook.com----a%2Fb/detail/INBOX-1');
 if (route.credentialPath !== 'user@outlook.com----a%2Fb' || route.messageId !== 'INBOX-1') {
   throw new Error(JSON.stringify(route));
+}
+
+const pasted = parseCredentialPaste('User@outlook.com----secret-pass');
+if (!pasted || pasted.email !== 'User@outlook.com' || pasted.password !== 'secret-pass') {
+  throw new Error(JSON.stringify(pasted));
+}
+if (parseQuickRetrievalTarget('https://ms.zectai.com/key=abc?MailPWD=pw') !== 'https://ms.zectai.com/key=abc?MailPWD=pw') {
+  throw new Error('quick link parse failed');
+}
+if (extractVerificationCodes('您的验证码是 482193')[0] !== '482193') {
+  throw new Error('otp parse failed');
 }
 
 const csv = emailCsv([{

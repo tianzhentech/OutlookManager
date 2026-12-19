@@ -4247,7 +4247,7 @@ async def root():
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#eef2f6" />
-  <title>邮箱登录</title>
+  <title>快捷取件</title>
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/auth-pages.css" />
 </head>
@@ -4269,17 +4269,18 @@ async def root():
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
       </div>
       <section class="auth-hero">
-        <h1>查看邮件</h1>
-        <p>输入已添加的 Outlook 邮箱和密码。</p>
+        <h1>快捷取件</h1>
+        <p>粘贴邮箱密码或快捷链接，马上查看验证码。</p>
       </section>
       <section class="auth-card">
         <div class="auth-error" id="webLoginError" role="alert" hidden style="display: none;">
           <div id="webLoginErrorText"></div>
         </div>
         <form class="auth-form" id="webLoginForm">
+          <p class="auth-paste-hint">支持粘贴 邮箱----密码、邮箱:密码，或完整快捷取件链接。</p>
           <div class="auth-stack">
             <div class="auth-stack-row">
-              <input id="email" type="email" required placeholder="邮箱地址" autocomplete="email" />
+              <input id="email" type="text" inputmode="email" required placeholder="邮箱地址或粘贴快捷链接" autocomplete="username" />
             </div>
             <div class="auth-stack-row">
               <input id="password" type="password" required placeholder="邮箱密码" autocomplete="current-password" />
@@ -4301,101 +4302,7 @@ async def root():
     </main>
   </div>
 
-  <script>
-    const form = document.getElementById("webLoginForm");
-    const tip = document.getElementById("tip");
-    const errorBox = document.getElementById("webLoginError");
-    const errorText = document.getElementById("webLoginErrorText");
-    const submitButton = document.getElementById("webLoginSubmit");
-    const submitText = document.getElementById("webLoginSubmitText");
-
-    function normalizeWebLookupEmail(value) {
-      const normalized = String(value || "").trim().toLowerCase();
-      const parts = normalized.split("@");
-      if (parts.length !== 2) {
-        return normalized;
-      }
-
-      const outlookDomains = new Set(["outlook.com", "hotmail.com", "live.com", "msn.com"]);
-      let localPart = parts[0];
-      const domain = parts[1];
-      if (outlookDomains.has(domain) && localPart.includes("+")) {
-        const baseLocal = localPart.split("+")[0];
-        if (baseLocal) {
-          localPart = baseLocal;
-        }
-      }
-      return `${localPart}@${domain}`;
-    }
-
-    function showLoginError(message) {
-      errorText.textContent = message || "未找到邮箱账户，或邮箱密码不匹配。";
-      errorBox.hidden = false;
-      errorBox.style.display = "flex";
-    }
-
-    function hideLoginError() {
-      errorText.textContent = "";
-      errorBox.hidden = true;
-      errorBox.style.display = "none";
-    }
-
-    form.addEventListener("submit", async function (e) {
-      e.preventDefault();
-      hideLoginError();
-      const email = normalizeWebLookupEmail(document.getElementById("email").value);
-      const password = document.getElementById("password").value.trim();
-      if (!email || !password) {
-        return;
-      }
-
-      submitButton.disabled = true;
-      submitText.textContent = "正在打开…";
-
-      try {
-        const response = await fetch("/web-login/validate", {
-          method: "POST",
-          headers: {
-            "Accept": "application/json",
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            email,
-            mailbox_password: password
-          })
-        });
-        const payload = await response.json().catch(() => ({}));
-
-        if (!response.ok || !payload.ok) {
-          const detail = typeof payload.detail === "string" ? payload.detail : "请输入正确的邮箱地址和邮箱密码。";
-          showLoginError(detail);
-          return;
-        }
-
-        if (payload.quick_link) {
-          if (tip) tip.textContent = "";
-          window.location.href = payload.quick_link;
-          return;
-        }
-
-        const credential = `${payload.email_id || email}----${password}`;
-        window.location.href = `/web/${encodeURIComponent(credential)}`;
-      } catch (_) {
-        showLoginError("无法连接服务器，请稍后重试。");
-      } finally {
-        submitButton.disabled = false;
-        submitText.textContent = "继续";
-      }
-    });
-
-    const passwordInput = document.getElementById("password");
-    const togglePassword = document.getElementById("togglePassword");
-    togglePassword.addEventListener("click", function () {
-      const hidden = passwordInput.type === "password";
-      passwordInput.type = hidden ? "text" : "password";
-      togglePassword.setAttribute("aria-label", hidden ? "隐藏密码" : "显示密码");
-    });
-  </script>
+  <script src="/static/web-login.js"></script>
 </body>
 </html>
 """
