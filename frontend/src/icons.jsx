@@ -122,6 +122,43 @@ export function ThemeIcon(props) {
   );
 }
 
+export function GearIcon(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 4.4v1.7M12 17.9v1.7M4.4 12h1.7M17.9 12h1.7M6.5 6.5l1.2 1.2M16.3 16.3l1.2 1.2M17.5 6.5l-1.2 1.2M7.7 16.3l-1.2 1.2" />
+    </Icon>
+  );
+}
+
+export function MoreIcon(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="6.5" cy="12" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="17.5" cy="12" r="1.15" fill="currentColor" stroke="none" />
+    </Icon>
+  );
+}
+
+export function BackIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M14.5 6.5 9 12l5.5 5.5" />
+    </Icon>
+  );
+}
+
+export function LinkIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M10 13.5 8.4 15a3.2 3.2 0 0 1-4.5-4.5L6.2 8.2" />
+      <path d="M14 10.5 15.6 9a3.2 3.2 0 0 1 4.5 4.5L17.8 15.8" />
+      <path d="m9.2 14.8 5.6-5.6" />
+    </Icon>
+  );
+}
+
 export function EyeIcon({ off = false, ...props }) {
   return (
     <Icon {...props}>
