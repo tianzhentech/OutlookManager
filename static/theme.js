@@ -19,7 +19,7 @@
     document.documentElement.setAttribute("data-theme", next);
     document.documentElement.setAttribute("data-theme-mode", mode);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", next === "dark" ? "#000000" : "#eef2f6");
+    if (meta) meta.setAttribute("content", next === "dark" ? "#09090b" : "#f5f5f7");
     document.querySelectorAll("[data-theme-toggle]").forEach(function (button) {
       var label = mode === "dark" ? "深色" : mode === "light" ? "浅色" : "系统";
       button.setAttribute("aria-label", "外观：" + label);

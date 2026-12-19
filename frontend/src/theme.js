@@ -18,7 +18,7 @@ export function applyTheme(mode = getStoredTheme()) {
   document.documentElement.setAttribute('data-theme', resolved);
   document.documentElement.setAttribute('data-theme-mode', mode);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#000000' : '#eef2f6');
+  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#09090b' : '#f5f5f7');
   return resolved;
 }
 

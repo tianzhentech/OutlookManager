@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { App, InputNumber, Select, Switch } from 'antd';
 import { apiRequest } from './api.js';
+import { usePresence } from './hooks.js';
 import { ClockIcon } from './icons.jsx';
 import { formatDateTime } from './utils.js';
 
@@ -8,6 +9,7 @@ export function KeepAliveSettings({ onRefreshAccounts }) {
   const { message, modal } = App.useApp();
   const wrapRef = useRef(null);
   const [open, setOpen] = useState(false);
+  const popover = usePresence(open, 160);
   const [settings, setSettings] = useState(null);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -99,11 +101,11 @@ export function KeepAliveSettings({ onRefreshAccounts }) {
         onClick={() => setOpen((value) => !value)}
       >
         <ClockIcon size={16} />
-        <span>{enabled ? '自动保活：已开启' : '自动保活：已关闭'}</span>
+        <span>保活</span>
         <i className={`keepalive-dot ${enabled ? 'is-on' : ''}`} />
       </button>
-      {open ? (
-        <div className="keepalive-popover" role="dialog" aria-label="自动保活设置">
+      {popover.mounted ? (
+        <div className={`keepalive-popover ${popover.leaving ? 'is-leaving' : ''}`} role="dialog" aria-label="自动保活设置">
           <div className="inset-row">
             <div>
               <strong>定时刷新 RT</strong>

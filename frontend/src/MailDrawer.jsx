@@ -1,9 +1,13 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { QuickMailbox } from './QuickMailbox.jsx';
-import { useIsMobile } from './hooks.js';
+import { useIsMobile, usePresence } from './hooks.js';
 
 export function MailDrawer({ emailId, open, onClose }) {
   const isMobile = useIsMobile();
+  const { mounted, leaving } = usePresence(open, 240);
+  const lastEmailRef = useRef(emailId);
+  if (emailId) lastEmailRef.current = emailId;
+  const activeEmail = emailId || lastEmailRef.current;
 
   const listRequest = useMemo(
     () =>
@@ -14,14 +18,14 @@ export function MailDrawer({ emailId, open, onClose }) {
           page_size: String(pageSize),
         });
         if (refresh) params.set('refresh', 'true');
-        return `/emails/${encodeURIComponent(emailId)}?${params.toString()}`;
+        return `/emails/${encodeURIComponent(activeEmail)}?${params.toString()}`;
       },
-    [emailId],
+    [activeEmail],
   );
 
   const detailRequest = useMemo(
-    () => (messageId) => `/emails/${encodeURIComponent(emailId)}/${encodeURIComponent(messageId)}`,
-    [emailId],
+    () => (messageId) => `/emails/${encodeURIComponent(activeEmail)}/${encodeURIComponent(messageId)}`,
+    [activeEmail],
   );
 
   useEffect(() => {
@@ -33,15 +37,15 @@ export function MailDrawer({ emailId, open, onClose }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open || !emailId) return null;
+  if (!mounted || !activeEmail) return null;
 
   return (
-    <div className={`drawer-backdrop ${isMobile ? 'is-mobile' : ''}`} onClick={onClose}>
+    <div className={`drawer-backdrop ${isMobile ? 'is-mobile' : ''} ${leaving ? 'is-leaving' : ''}`} onClick={onClose}>
       <aside
-        className={`mail-drawer ${isMobile ? 'is-mobile' : ''}`}
+        className={`mail-drawer ${isMobile ? 'is-mobile' : ''} ${leaving ? 'is-leaving' : ''}`}
         role="dialog"
         aria-modal="true"
-        aria-label={emailId}
+        aria-label={activeEmail}
         onClick={(event) => event.stopPropagation()}
       >
         <QuickMailbox
@@ -51,7 +55,7 @@ export function MailDrawer({ emailId, open, onClose }) {
           onClose={onClose}
           listRequest={listRequest}
           detailRequest={detailRequest}
-          titleFallback={emailId}
+          titleFallback={activeEmail}
         />
       </aside>
     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { App, Empty } from 'antd';
 import { CopyIcon } from './icons.jsx';
+import { showToast } from './toast.js';
 import { copyText, extractVerificationCodes, extractVerificationLinks, formatEmailDate, parseSender } from './utils.js';
 
 export function friendlyMailError(error) {
@@ -11,31 +12,28 @@ export function friendlyMailError(error) {
   return '暂时无法加载邮件，请稍后重试。';
 }
 
-export function CodeBanner({ codes, onCopy }) {
-  if (!codes.length) return null;
-  return (
-    <div className="code-banner">
-      <span>验证码</span>
-      <div className="code-chip-row">
-        {codes.map((code) => (
-          <button key={code} type="button" className="code-chip" onClick={() => onCopy(code)}>
-            <strong>{code}</strong>
-            <CopyIcon size={16} />
-          </button>
-        ))}
-      </div>
-    </div>
-  );
+const EMAIL_FRAME_CSS = `
+  html,body{margin:0;padding:0;background:#fff;color:#1d1d1f;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;overflow-x:hidden;}
+  img{max-width:100%;height:auto;}
+  a{color:#007aff;}
+  html{scrollbar-width:thin;scrollbar-color:transparent transparent;}
+  html:hover,html:focus-within{scrollbar-color:rgba(0,0,0,.16) transparent;}
+  ::-webkit-scrollbar{width:6px;height:6px;}
+  ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent;}
+  ::-webkit-scrollbar-thumb{background:transparent;border-radius:999px;}
+  html:hover::-webkit-scrollbar-thumb,html:focus-within::-webkit-scrollbar-thumb{background:rgba(0,0,0,.16);}
+  ::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.28);}
+`;
+
+function injectFrameStyle(html) {
+  const style = `<style data-zect-frame>${EMAIL_FRAME_CSS}</style>`;
+  if (/<head[\s>]/i.test(html)) return html.replace(/<head([^>]*)>/i, `<head$1>${style}`);
+  if (/<html[\s>]/i.test(html)) return html.replace(/<html([^>]*)>/i, `<html$1><head>${style}</head>`);
+  return `<!doctype html><html><head><meta charset="utf-8">${style}</head><body>${html}</body></html>`;
 }
 
-function wrapEmailHtml(html) {
-  const source = String(html || '');
-  if (/<html[\s>]/i.test(source)) return source;
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
-    html,body{margin:0;padding:0;background:#fff;color:#1d1d1f;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;}
-    img{max-width:100%;height:auto;}
-    a{color:#007aff;}
-  </style></head><body>${source}</body></html>`;
+export function wrapEmailHtml(html) {
+  return injectFrameStyle(String(html || ''));
 }
 
 export function MailPane({
@@ -57,10 +55,11 @@ export function MailPane({
   const sender = useMemo(() => parseSender(detail?.from_email), [detail?.from_email]);
   const distinctCodes = codes.filter((code) => code !== pinnedCode);
   const distinctLinks = links.filter((link) => link !== pinnedLink);
+  const canToggle = Boolean(detail?.body_html && detail?.body_plain);
 
   const handleCopy = async (value) => {
     const ok = await copyText(value);
-    if (ok) message.success('已复制');
+    if (ok) showToast('已复制');
     else message.error('复制失败');
   };
 
@@ -77,7 +76,7 @@ export function MailPane({
   }
 
   return (
-    <div className="mail-pane">
+    <div className="mail-pane" key={detail.message_id || detail.subject}>
       <h2>{detail.subject || '(无主题)'}</h2>
       <div className="mail-pane-meta">
         <span className="sender-avatar" aria-hidden="true">
@@ -88,6 +87,15 @@ export function MailPane({
           {sender.address && sender.address !== sender.name ? <span>{sender.address}</span> : null}
         </div>
         <time>{formatEmailDate(detail.date)}</time>
+        {canToggle ? (
+          <button
+            type="button"
+            className="mail-format-toggle"
+            onClick={() => setTab((current) => (current === 'html' ? 'plain' : 'html'))}
+          >
+            {tab === 'html' ? '纯文本' : '富文本'}
+          </button>
+        ) : null}
       </div>
       {distinctCodes.length ? (
         <div className="inline-code-row">
@@ -108,18 +116,6 @@ export function MailPane({
           ))}
         </div>
       ) : null}
-      <div className="mail-view-toggle" role="tablist" aria-label="邮件显示方式">
-        {detail.body_html ? (
-          <button type="button" className={tab === 'html' ? 'is-active' : ''} onClick={() => setTab('html')}>
-            邮件
-          </button>
-        ) : null}
-        {detail.body_plain ? (
-          <button type="button" className={tab === 'plain' ? 'is-active' : ''} onClick={() => setTab('plain')}>
-            纯文本
-          </button>
-        ) : null}
-      </div>
       {tab === 'html' && detail.body_html ? (
         <iframe title="email-html" className="email-html-frame" sandbox="" srcDoc={wrapEmailHtml(detail.body_html)} />
       ) : null}

@@ -3,7 +3,9 @@ import { App, Empty } from 'antd';
 import { apiRequest } from './api.js';
 import { CloseButton } from './CloseButton.jsx';
 import { MailPane, friendlyMailError } from './MailPane.jsx';
+import { usePresence } from './hooks.js';
 import { BackIcon, CheckIcon, CopyIcon, LinkIcon, RefreshIcon, SearchIcon } from './icons.jsx';
+import { showToast } from './toast.js';
 import {
   copyText,
   extractVerificationCodes,
@@ -56,6 +58,7 @@ export function QuickMailbox({
   const [nowTick, setNowTick] = useState(Date.now());
   const [copiedValue, setCopiedValue] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileSheet = usePresence(isMobile && mobileOpen, 220);
   const userPickedRef = useRef(false);
   const pollStoppedRef = useRef(false);
   const inspectedSignatureRef = useRef('');
@@ -211,6 +214,7 @@ export function QuickMailbox({
     const ok = await copyText(value);
     if (ok) {
       setCopiedValue(value);
+      showToast('已复制');
       window.setTimeout(() => setCopiedValue(''), 1600);
     } else {
       message.error('复制失败');
@@ -329,12 +333,14 @@ export function QuickMailbox({
       ) : (
         <div className="mailbox-heading">
           <div>
-            <h1>{mailboxEmail}</h1>
-            <p className={`live-status ${authFailed ? 'is-paused' : ''}`}>
-              <span className="live-dot" />
-              {statusText}
-              <span className="sr-only">{nowTick}</span>
-            </p>
+            <div className="mailbox-title-row">
+              <h1>{mailboxEmail}</h1>
+              <p className={`live-status ${authFailed ? 'is-paused' : ''}`}>
+                <span className="live-dot" />
+                {statusText}
+                <span className="sr-only">{nowTick}</span>
+              </p>
+            </div>
           </div>
           <button className="icon-btn" type="button" aria-label="刷新" onClick={() => loadEmails({ forceRefresh: true }).then((list) => inspectRecent(list))}>
             <RefreshIcon />
@@ -375,16 +381,27 @@ export function QuickMailbox({
 
       <div className="mail-toolbar">
         <div className="folder-toggle" role="tablist" aria-label="邮件范围">
-          <button type="button" className={folder === 'all' ? 'is-active' : ''} onClick={() => setFolder('all')}>
-            全部（收件+垃圾）
+          <button
+            type="button"
+            className={folder === 'all' ? 'is-active' : ''}
+            title="包含收件箱和垃圾箱"
+            aria-label="全部，包含收件箱和垃圾箱"
+            onClick={() => setFolder('all')}
+          >
+            全部
           </button>
           <button type="button" className={folder === 'inbox' ? 'is-active' : ''} onClick={() => setFolder('inbox')}>
-            仅收件箱
+            收件箱
           </button>
         </div>
         <label className="search-pill">
           <SearchIcon size={16} />
           <input value={search} placeholder="搜索" onChange={(event) => setSearch(event.target.value)} />
+          {search ? (
+            <button className="search-clear" type="button" aria-label="清除搜索" onClick={() => setSearch('')}>
+              ×
+            </button>
+          ) : null}
         </label>
       </div>
 
@@ -412,8 +429,8 @@ export function QuickMailbox({
         ) : null}
       </section>
 
-      {isMobile && mobileOpen ? (
-        <div className="mail-sheet" role="dialog" aria-modal="true">
+      {mobileSheet.mounted ? (
+        <div className={`mail-sheet ${mobileSheet.leaving ? 'is-leaving' : ''}`} role="dialog" aria-modal="true">
           <header className="mail-sheet-nav">
             <button
               className="quiet-btn"
