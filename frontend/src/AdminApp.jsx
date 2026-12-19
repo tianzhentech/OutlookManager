@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AccountsPage } from './pages/AccountsPage.jsx';
+import { BrandMark } from './BrandMark.jsx';
 import { ImportModal } from './ImportModal.jsx';
 import { KeepAliveSettings } from './KeepAliveSettings.jsx';
 import { MailDrawer } from './MailDrawer.jsx';
 import { ThemeToggle } from './ThemeToggle.jsx';
 import { useIsMobile } from './hooks.js';
-import { EnvelopeIcon, LogoutIcon, PlusIcon } from './icons.jsx';
+import { LogoutIcon, PlusIcon } from './icons.jsx';
 
 export function AdminApp() {
   const isMobile = useIsMobile();
@@ -13,20 +14,22 @@ export function AdminApp() {
   const [importOpen, setImportOpen] = useState(false);
   const [mailEmail, setMailEmail] = useState('');
 
+  useEffect(() => {
+    document.title = 'Zect Mail · 管理后台';
+  }, []);
+
   return (
     <div className={`app-shell admin-shell ${isMobile ? 'is-mobile' : 'is-desktop'}`}>
       <header className="app-nav">
         <div className="app-nav-inner">
-          <div className="brand-button as-static">
-            <span className="brand-mark">
-              <EnvelopeIcon size={16} />
-            </span>
-            <span className="brand-text">Outlook Manager</span>
+          <div className="brand-button as-static" aria-label="Zect Mail">
+            <BrandMark size={isMobile ? 28 : 30} />
+            <span className="brand-text">Zect Mail</span>
           </div>
           <div className="nav-tools">
             <KeepAliveSettings onRefreshAccounts={() => setRefreshKey((value) => value + 1)} />
             <button className="primary-capsule compact-capsule" type="button" onClick={() => setImportOpen(true)}>
-              <PlusIcon size={16} />
+              <PlusIcon size={15} />
               {isMobile ? '导入' : '导入账户'}
             </button>
             <ThemeToggle />

@@ -88,6 +88,8 @@ def test_public_ui_pages_avoid_cdn_and_api_docs_nav(client):
         assert "viewport-fit=cover" in html
         assert "API 文档" not in html
         assert "API管理" not in html
+        assert "Zect Mail" in html
+        assert "Outlook Manager" not in html
 
     login(client)
     panel = client.get("/admin/panel")

@@ -1807,6 +1807,42 @@ def build_admin_unauthorized_response(path: str):
     return JSONResponse(status_code=401, content={"detail": "Admin authentication required"})
 
 
+def zect_brand_icon_svg(prefix: str) -> str:
+    """Self-hosted Zect Mail squircle mark."""
+    return f"""<svg class="brand-icon" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+            <defs>
+              <linearGradient id="{prefix}-fill" x1="18" y1="2" x2="48" y2="62" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#7cbcff"/>
+                <stop offset="0.38" stop-color="#2b93ff"/>
+                <stop offset="0.72" stop-color="#007aff"/>
+                <stop offset="1" stop-color="#0057d6"/>
+              </linearGradient>
+              <linearGradient id="{prefix}-shine" x1="32" y1="0" x2="32" y2="34" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.58"/>
+                <stop offset="0.42" stop-color="#ffffff" stop-opacity="0.16"/>
+                <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="{prefix}-rim" x1="32" y1="0" x2="32" y2="64" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+                <stop offset="0.22" stop-color="#ffffff" stop-opacity="0.08"/>
+                <stop offset="1" stop-color="#003eaa" stop-opacity="0.28"/>
+              </linearGradient>
+            </defs>
+            <rect x="1.5" y="1.5" width="61" height="61" rx="15.2" fill="url(#{prefix}-fill)"/>
+            <rect x="1.5" y="1.5" width="61" height="61" rx="15.2" fill="url(#{prefix}-shine)"/>
+            <rect x="2.15" y="2.15" width="59.7" height="59.7" rx="14.6" fill="none" stroke="url(#{prefix}-rim)" stroke-width="1.3"/>
+            <rect x="16.2" y="20.4" width="31.6" height="23.2" rx="4.4" fill="none" stroke="#fff" stroke-width="2.35"/>
+            <path d="M18.1 23.6 32 33.15 45.9 23.6" fill="none" stroke="#fff" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>"""
+
+
+def zect_theme_toggle_html() -> str:
+    return """<button class="theme-toggle" type="button" data-theme-toggle aria-label="外观">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M15.4 4.6A7.6 7.6 0 1 0 19.4 15 6.15 6.15 0 0 1 15.4 4.6Z"/></svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="3.35"/><path d="M12 3.6v1.7M12 18.7v1.7M3.6 12h1.7M18.7 12h1.7M6.05 6.05l1.2 1.2M16.75 16.75l1.2 1.2M17.95 6.05l-1.2 1.2M7.25 16.75l-1.2 1.2"/></svg>
+      </button>"""
+
+
 def render_admin_login_page(error_message: Optional[str] = None) -> str:
     """管理员登录页"""
     error_html = ""
@@ -1825,26 +1861,26 @@ def render_admin_login_page(error_message: Optional[str] = None) -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#eef2f6" />
-  <title>后台登录</title>
+  <meta name="application-name" content="Zect Mail" />
+  <meta name="apple-mobile-web-app-title" content="Zect Mail" />
+  <title>Zect Mail · 管理后台</title>
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/auth-pages.css" />
 </head>
 <body class="auth-page auth-page-admin">
   <div class="auth-shell">
     <header class="auth-nav">
-      <a class="auth-brand" href="/">
+      <a class="auth-brand" href="/" aria-label="Zect Mail">
         <span class="auth-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+          {zect_brand_icon_svg("admin-nav")}
         </span>
-        <span>Outlook Manager</span>
+        <span>Zect Mail</span>
       </a>
-      <button class="theme-toggle" type="button" data-theme-toggle aria-label="外观">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.8v1.6M12 18.6v1.6M3.8 12h1.6M18.6 12h1.6M6.1 6.1l1.1 1.1M16.8 16.8l1.1 1.1M17.9 6.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/></svg>
-      </button>
+      {zect_theme_toggle_html()}
     </header>
     <main class="auth-main">
       <div class="auth-emblem" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+        {zect_brand_icon_svg("admin-hero")}
       </div>
       <section class="auth-hero">
         <h1>登录以继续</h1>
@@ -3834,26 +3870,25 @@ def render_web_mailbox_not_found_page(
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#eef2f6" />
-  <title>{safe_title}</title>
+  <meta name="application-name" content="Zect Mail" />
+  <title>Zect Mail · {safe_title}</title>
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/auth-pages.css" />
 </head>
 <body class="auth-page auth-page-web">
   <div class="auth-shell">
     <header class="auth-nav">
-      <a class="auth-brand" href="/">
+      <a class="auth-brand" href="/" aria-label="Zect Mail">
         <span class="auth-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+          {zect_brand_icon_svg("missing-nav")}
         </span>
-        <span>Outlook Manager</span>
+        <span>Zect Mail</span>
       </a>
-      <button class="theme-toggle" type="button" data-theme-toggle aria-label="外观">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.8v1.6M12 18.6v1.6M3.8 12h1.6M18.6 12h1.6M6.1 6.1l1.1 1.1M16.8 16.8l1.1 1.1M17.9 6.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/></svg>
-      </button>
+      {zect_theme_toggle_html()}
     </header>
     <main class="auth-main">
       <div class="auth-emblem" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+        {zect_brand_icon_svg("missing-hero")}
       </div>
       <section class="auth-hero">
         <h1>{safe_title}</h1>
@@ -4240,33 +4275,33 @@ async def quick_link_detail_page(access_key: str, message_id: str, request: Requ
 @app.get("/", response_class=HTMLResponse)
 async def root():
     """根路径 - 邮箱密码登录并跳转到快捷取件链接"""
-    html_content = """
+    html_content = f"""
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#eef2f6" />
-  <title>快捷取件</title>
+  <meta name="application-name" content="Zect Mail" />
+  <meta name="apple-mobile-web-app-title" content="Zect Mail" />
+  <title>Zect Mail</title>
   <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/auth-pages.css" />
 </head>
 <body class="auth-page auth-page-web">
   <div class="auth-shell">
     <header class="auth-nav">
-      <a class="auth-brand" href="/">
+      <a class="auth-brand" href="/" aria-label="Zect Mail">
         <span class="auth-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+          {zect_brand_icon_svg("home-nav")}
         </span>
-        <span>Outlook Manager</span>
+        <span>Zect Mail</span>
       </a>
-      <button class="theme-toggle" type="button" data-theme-toggle aria-label="外观">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.8v1.6M12 18.6v1.6M3.8 12h1.6M18.6 12h1.6M6.1 6.1l1.1 1.1M16.8 16.8l1.1 1.1M17.9 6.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/></svg>
-      </button>
+      {zect_theme_toggle_html()}
     </header>
     <main class="auth-main">
       <div class="auth-emblem" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+        {zect_brand_icon_svg("home-hero")}
       </div>
       <section class="auth-hero">
         <h1>快捷取件</h1>
