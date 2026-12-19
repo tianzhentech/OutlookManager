@@ -1,20 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  InboxOutlined,
-  LogoutOutlined,
-  MailOutlined,
-  PlusOutlined,
-  UnorderedListOutlined,
-} from '@ant-design/icons';
 import { AccountsPage } from './pages/AccountsPage.jsx';
 import { BatchAddPage } from './pages/BatchAddPage.jsx';
 import { EmailsPage } from './pages/EmailsPage.jsx';
+import { ThemeToggle } from './ThemeToggle.jsx';
 import { useIsMobile } from './hooks.js';
+import { AccountsIcon, EnvelopeIcon, InboxIcon, LogoutIcon, PlusIcon } from './icons.jsx';
 
 const NAV_ITEMS = [
-  { path: '/accounts', name: '账户', icon: <UnorderedListOutlined /> },
-  { path: '/add-account', name: '添加', icon: <PlusOutlined /> },
-  { path: '/emails', name: '邮件', icon: <InboxOutlined /> },
+  { path: '/accounts', name: '账户', icon: <AccountsIcon /> },
+  { path: '/add-account', name: '添加', icon: <PlusIcon /> },
+  { path: '/emails', name: '邮件', icon: <InboxIcon /> },
 ];
 
 function parseHash() {
@@ -48,7 +43,7 @@ function titleForRoute(pathname) {
 
 function subtitleForRoute(pathname) {
   if (pathname === '/add-account') return '按行导入一个或多个 Outlook 邮箱。';
-  if (pathname === '/emails') return '查看、筛选并导出当前账户的邮件。';
+  if (pathname === '/emails') return '阅读、筛选并导出当前账户的邮件。';
   return '管理凭证、快捷链接和令牌刷新。';
 }
 
@@ -107,7 +102,7 @@ export function AdminApp() {
         <div className="app-nav-inner">
           <button className="brand-button" type="button" onClick={() => navigate('/accounts')}>
             <span className="brand-mark">
-              <MailOutlined />
+              <EnvelopeIcon size={16} />
             </span>
             <span className="brand-text">Outlook Manager</span>
           </button>
@@ -121,15 +116,17 @@ export function AdminApp() {
                   onClick={() => navigate(item.path)}
                 >
                   {item.icon}
-                  <span>{item.name === '添加' ? '添加账户' : item.name === '账户' ? '邮箱账户' : '邮件查看'}</span>
+                  <span>{item.name}</span>
                 </button>
               ))}
             </nav>
           ) : null}
-          <a className="nav-logout" href="/admin/auth/logout">
-            <LogoutOutlined />
-            <span>退出</span>
-          </a>
+          <div className="nav-tools">
+            <ThemeToggle />
+            <a className="icon-btn" href="/admin/auth/logout" aria-label="退出">
+              <LogoutIcon />
+            </a>
+          </div>
         </div>
       </header>
 
