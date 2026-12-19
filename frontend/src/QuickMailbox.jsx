@@ -142,6 +142,19 @@ export function QuickMailbox({
   }, []);
 
   useEffect(() => {
+    if (!isMobile || !mobileOpen) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        setDetailMessageId('');
+        setDetail(null);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isMobile, mobileOpen]);
+
+  useEffect(() => {
     let timer = 0;
     const tick = async () => {
       if (document.hidden || pollStoppedRef.current || authFailed) return;

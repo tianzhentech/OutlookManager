@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Empty } from 'antd';
 import { CopyIcon } from './icons.jsx';
 import { showToast } from './toast.js';
@@ -13,7 +13,8 @@ export function friendlyMailError(error) {
 }
 
 const EMAIL_FRAME_CSS = `
-  html,body{margin:0;padding:0;background:#fff;color:#1d1d1f;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;overflow-x:hidden;}
+  html,body{margin:0;padding:0;height:auto!important;min-height:0!important;background:#fff;color:#1d1d1f;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;overflow-x:hidden;}
+  body{padding:20px 24px;box-sizing:border-box;}
   img{max-width:100%;height:auto;}
   a{color:#007aff;}
   html{scrollbar-width:thin;scrollbar-color:transparent transparent;}
@@ -34,6 +35,85 @@ function injectFrameStyle(html) {
 
 export function wrapEmailHtml(html) {
   return injectFrameStyle(String(html || ''));
+}
+
+function measureFrameHeight(iframe) {
+  const doc = iframe?.contentDocument;
+  if (!doc?.body) return 0;
+  const html = doc.documentElement;
+  const body = doc.body;
+  const previous = iframe.style.height;
+  iframe.style.height = '0px';
+  const next = Math.max(
+    body.scrollHeight || 0,
+    body.offsetHeight || 0,
+    html?.scrollHeight || 0,
+    html?.offsetHeight || 0,
+  );
+  iframe.style.height = previous;
+  return next;
+}
+
+function EmailHtmlFrame({ html }) {
+  const iframeRef = useRef(null);
+  const [height, setHeight] = useState(420);
+
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    if (!iframe) return undefined;
+
+    let observer;
+    let cancelled = false;
+    const imageCleanups = [];
+
+    const resize = () => {
+      if (cancelled) return;
+      const next = measureFrameHeight(iframe);
+      if (next > 0) setHeight(Math.max(next, 160));
+    };
+
+    const bindDocument = () => {
+      observer?.disconnect();
+      imageCleanups.splice(0).forEach((stop) => stop());
+      const doc = iframe.contentDocument;
+      if (!doc) return;
+      resize();
+      observer = new ResizeObserver(resize);
+      if (doc.documentElement) observer.observe(doc.documentElement);
+      if (doc.body) observer.observe(doc.body);
+      Array.from(doc.images || []).forEach((img) => {
+        if (img.complete) return;
+        const onReady = () => resize();
+        img.addEventListener('load', onReady);
+        img.addEventListener('error', onReady);
+        imageCleanups.push(() => {
+          img.removeEventListener('load', onReady);
+          img.removeEventListener('error', onReady);
+        });
+      });
+    };
+
+    iframe.addEventListener('load', bindDocument);
+    if (iframe.contentDocument?.readyState === 'complete') bindDocument();
+
+    return () => {
+      cancelled = true;
+      iframe.removeEventListener('load', bindDocument);
+      observer?.disconnect();
+      imageCleanups.splice(0).forEach((stop) => stop());
+    };
+  }, [html]);
+
+  return (
+    <iframe
+      ref={iframeRef}
+      title="email-html"
+      className="email-html-frame"
+      sandbox="allow-same-origin"
+      srcDoc={wrapEmailHtml(html)}
+      style={{ height: `${height}px` }}
+    />
+  );
 }
 
 export function MailPane({
@@ -116,9 +196,7 @@ export function MailPane({
           ))}
         </div>
       ) : null}
-      {tab === 'html' && detail.body_html ? (
-        <iframe title="email-html" className="email-html-frame" sandbox="" srcDoc={wrapEmailHtml(detail.body_html)} />
-      ) : null}
+      {tab === 'html' && detail.body_html ? <EmailHtmlFrame html={detail.body_html} /> : null}
       {tab === 'plain' && detail.body_plain ? <pre className="plain-email">{detail.body_plain}</pre> : null}
       {!detail.body_html && !detail.body_plain ? <p className="muted-line">这封邮件没有可显示的正文。</p> : null}
     </div>
