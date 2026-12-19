@@ -78,6 +78,24 @@ def test_admin_login_accepts_unicode_and_rejects_wrong_length(client, monkeypatc
     assert "Internal Server Error" not in wrong.text
 
 
+def test_public_ui_pages_avoid_cdn_and_api_docs_nav(client):
+    home = client.get("/")
+    admin = client.get("/admin")
+    assert home.status_code == 200
+    assert admin.status_code == 200
+    for html in (home.text, admin.text):
+        assert "fonts.googleapis.com" not in html
+        assert "viewport-fit=cover" in html
+        assert "API 文档" not in html
+        assert "API管理" not in html
+
+    login(client)
+    panel = client.get("/admin/panel")
+    assert panel.status_code == 200
+    assert "API 文档" not in panel.text
+    assert "api-docs" not in panel.text
+
+
 def test_protected_docs_and_public_health(client):
     assert client.get("/health").status_code == 200
     assert client.get("/health").json()["status"] == "ok"

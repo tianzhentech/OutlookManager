@@ -32,7 +32,6 @@ function showPage(pageName, targetElement = null) {
         'accounts': '邮箱账户管理',
         'addAccount': '添加邮箱账户',
         'batchAdd': '批量添加账户',
-        'apiDocs': 'API接口文档',
         'emails': '邮件列表'
     };
     document.getElementById('pageTitle').textContent = titles[pageName] || '';
@@ -45,8 +44,6 @@ function showPage(pageName, targetElement = null) {
     } else if (pageName === 'batchAdd') {
         clearBatchForm();
         hideBatchProgress();
-    } else if (pageName === 'apiDocs') {
-        initApiDocs();
     } else if (pageName === 'emails') {
         loadEmails();
     }
@@ -194,4 +191,38 @@ async function apiRequest(url, options = {}) {
         console.error('API请求失败:', error);
         throw error;
     }
+}
+
+function copyEmailAddress(emailAddress) {
+    const cleanEmail = String(emailAddress || '').trim();
+
+    if (!cleanEmail) {
+        showNotification('邮箱地址为空', 'error');
+        return;
+    }
+
+    navigator.clipboard.writeText(cleanEmail).then(() => {
+        showNotification(`邮箱地址已复制: ${cleanEmail}`, 'success');
+        const emailElement = document.getElementById('currentAccountEmail');
+        if (emailElement) {
+            emailElement.classList.add('copy-success');
+            setTimeout(() => {
+                emailElement.classList.remove('copy-success');
+            }, 300);
+        }
+    }).catch(() => {
+        try {
+            const textArea = document.createElement('textarea');
+            textArea.value = cleanEmail;
+            textArea.style.position = 'fixed';
+            textArea.style.opacity = '0';
+            document.body.appendChild(textArea);
+            textArea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textArea);
+            showNotification(`邮箱地址已复制: ${cleanEmail}`, 'success');
+        } catch (_fallbackError) {
+            showNotification('复制失败，请手动复制邮箱地址', 'error');
+        }
+    });
 }

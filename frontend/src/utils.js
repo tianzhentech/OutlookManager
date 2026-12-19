@@ -92,6 +92,66 @@ export function parseBatchAccountLine(line) {
   };
 }
 
+export async function copyText(value) {
+  const text = String(value || '');
+  if (!text) return false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_error) {
+      // Fall through to the legacy path used by some mobile browsers.
+    }
+  }
+
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.left = '-9999px';
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (_error) {
+    ok = false;
+  }
+  document.body.removeChild(area);
+  return ok;
+}
+
+export function extractVerificationCodes(...sources) {
+  const text = sources
+    .filter(Boolean)
+    .map((item) => String(item).replace(/<[^>]+>/g, ' '))
+    .join('\n');
+  if (!text.trim()) return [];
+
+  const found = [];
+  const seen = new Set();
+  const labeled =
+    /(?:验证码|校验码|动态码|确认码|安全码|verification code|one[-\s]?time(?:\s+password)?|\botp\b|\bcode\b)[^\dA-Za-z]{0,18}([A-Z0-9]{4,8})/gi;
+
+  let match = labeled.exec(text);
+  while (match) {
+    const code = match[1];
+    if (!seen.has(code)) {
+      seen.add(code);
+      found.push(code);
+    }
+    match = labeled.exec(text);
+  }
+
+  if (!found.length) {
+    const subjectLike = String(sources[0] || '');
+    const sixDigit = subjectLike.match(/\b(\d{6})\b/);
+    if (sixDigit) found.push(sixDigit[1]);
+  }
+
+  return found.slice(0, 3);
+}
+
 export function downloadText(filename, content, type = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);

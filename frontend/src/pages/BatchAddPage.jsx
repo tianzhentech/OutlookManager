@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
-import { CloudUploadOutlined, CopyOutlined, ExperimentOutlined, FileTextOutlined, RollbackOutlined } from '@ant-design/icons';
-import { ProCard } from '@ant-design/pro-components';
-import { App, Button, Input, Progress, Select, Space, Table, Tag, Typography } from 'antd';
+import { App, Input, Progress, Select } from 'antd';
 import { apiRequest } from '../api.js';
-import { parseBatchAccountLine } from '../utils.js';
+import { CheckIcon, CopyIcon } from '../icons.jsx';
+import { copyText, parseBatchAccountLine } from '../utils.js';
 
 const sampleData = `example1@outlook.com----password1----refresh_token_here_1----client_id_here_1
 example2@outlook.com----password2----client_id_here_2----refresh_token_here_2
@@ -23,6 +22,7 @@ export function BatchAddPage({ onDone }) {
   const [current, setCurrent] = useState(0);
   const [results, setResults] = useState([]);
   const [quickLinksText, setQuickLinksText] = useState('');
+  const [copiedAll, setCopiedAll] = useState(false);
 
   const lines = useMemo(() => text.split('\n').map((line) => line.trim()).filter(Boolean), [text]);
   const percent = lines.length ? Math.round((current / lines.length) * 100) : 0;
@@ -32,7 +32,6 @@ export function BatchAddPage({ onDone }) {
       message.warning('请先输入账户信息');
       return;
     }
-
     const parsed = lines.map((line, index) => ({ index: index + 1, ...parseBatchAccountLine(line) }));
     const invalid = parsed.filter((item) => !item.ok);
     if (!invalid.length) {
@@ -43,18 +42,16 @@ export function BatchAddPage({ onDone }) {
     }
   };
 
-  const copyText = async (value, successText) => {
-    const text = String(value || '').trim();
-    if (!text) {
+  const handleCopy = async (value, successText) => {
+    const next = String(value || '').trim();
+    if (!next) {
       message.warning('没有可复制的快捷链接');
-      return;
+      return false;
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      message.success(successText || '快捷链接已复制');
-    } catch (_error) {
-      message.error('复制失败，请手动选择链接');
-    }
+    const ok = await copyText(next);
+    if (ok) message.success(successText || '快捷链接已复制');
+    else message.error('复制失败，请手动选择链接');
+    return ok;
   };
 
   const runBatch = async () => {
@@ -62,7 +59,6 @@ export function BatchAddPage({ onDone }) {
       message.warning('请输入账户信息');
       return;
     }
-
     const parsed = lines.map((line, index) => ({ index: index + 1, ...parseBatchAccountLine(line) }));
     const invalid = parsed.filter((item) => !item.ok);
     if (invalid.length) {
@@ -77,10 +73,7 @@ export function BatchAddPage({ onDone }) {
     try {
       const payload = await apiRequest('/accounts/import', {
         method: 'POST',
-        body: JSON.stringify({
-          text,
-          auth_mode: authMode,
-        }),
+        body: JSON.stringify({ text, auth_mode: authMode }),
       });
       const nextResults = (payload.results || []).map((item, index) => ({
         key: `${item.email_id || 'row'}-${index}`,
@@ -94,11 +87,8 @@ export function BatchAddPage({ onDone }) {
       setCurrent(lines.length);
       const successCount = payload.success_count ?? nextResults.filter((item) => item.status === 'success').length;
       const failCount = payload.failure_count ?? nextResults.length - successCount;
-      if (successCount) {
-        message.success(`添加完成：成功 ${successCount}，失败 ${failCount}`);
-      } else {
-        message.error('所有账户添加失败，请检查凭证');
-      }
+      if (successCount) message.success(`添加完成：成功 ${successCount}，失败 ${failCount}`);
+      else message.error('所有账户添加失败，请检查凭证');
     } catch (error) {
       message.error(`导入失败：${error.message}`);
     } finally {
@@ -107,101 +97,72 @@ export function BatchAddPage({ onDone }) {
   };
 
   return (
-    <Space direction="vertical" size={16} className="full-width">
-      <ProCard bordered className="form-shell">
-        <Space direction="vertical" size={16} className="full-width">
-          <Typography.Title level={4}>添加账户</Typography.Title>
-          <Typography.Paragraph type="secondary">
-            每行一个账户，单行和多行都可以。支持两种格式：邮箱----密码----刷新令牌----客户端ID，或 邮箱----密码----客户端ID----刷新令牌。导入成功后会直接给出
-            /key=&lt;key&gt;?MailPWD=&lt;邮箱密码&gt; 快捷链接。
-          </Typography.Paragraph>
-          <Space direction="vertical" size={6} className="full-width">
-            <Typography.Text strong>认证模式</Typography.Text>
-            <Select value={authMode} options={authModeOptions} onChange={setAuthMode} style={{ maxWidth: 280 }} />
-          </Space>
-          <Space direction="vertical" size={6} className="full-width">
-            <Typography.Text strong>账户数据</Typography.Text>
-            <Input.TextArea rows={12} value={text} onChange={(event) => setText(event.target.value)} placeholder={sampleData} />
-          </Space>
-          <div className="form-actions">
-            <Space wrap>
-              <Button icon={<FileTextOutlined />} onClick={() => setText(sampleData)}>
-                填入示例
-              </Button>
-              <Button icon={<ExperimentOutlined />} onClick={validate}>
-                验证格式
-              </Button>
-              <Button type="primary" icon={<CloudUploadOutlined />} loading={running} onClick={runBatch}>
-                开始添加
-              </Button>
-              <Button icon={<RollbackOutlined />} onClick={onDone}>
-                返回列表
-              </Button>
-            </Space>
-          </div>
-        </Space>
-      </ProCard>
+    <div className="stack-lg">
+      <section className="surface-card form-card">
+        <p className="lead-copy">每行一个账户。支持 邮箱----密码----刷新令牌----客户端ID，或把客户端 ID 放在刷新令牌前面。</p>
+        <label className="field-label">认证模式</label>
+        <Select value={authMode} options={authModeOptions} onChange={setAuthMode} className="auth-mode-select" />
+        <label className="field-label">账户数据</label>
+        <Input.TextArea rows={12} value={text} onChange={(event) => setText(event.target.value)} placeholder={sampleData} />
+        <div className="card-actions">
+          <button className="quiet-btn" type="button" onClick={() => setText(sampleData)}>
+            填入示例
+          </button>
+          <button className="quiet-btn" type="button" onClick={validate}>
+            验证格式
+          </button>
+          <button className="primary-capsule" type="button" disabled={running} onClick={runBatch}>
+            {running ? '正在添加…' : '开始添加'}
+          </button>
+          <button className="quiet-btn" type="button" onClick={onDone}>
+            返回列表
+          </button>
+        </div>
+      </section>
+
       {running || results.length ? (
-        <ProCard bordered>
-          <Space direction="vertical" size={12} className="full-width">
-            <Progress percent={percent} status={running ? 'active' : 'normal'} />
-            <Typography.Text type="secondary">
-              已处理 {current} / {lines.length}
-            </Typography.Text>
-            {quickLinksText ? (
-              <Space direction="vertical" size={8} className="full-width">
-                <Space wrap>
-                  <Typography.Text strong>快捷链接</Typography.Text>
-                  <Button icon={<CopyOutlined />} onClick={() => copyText(quickLinksText, '已复制全部快捷链接')}>
-                    一键复制全部快捷链接
-                  </Button>
-                </Space>
-                <Input.TextArea className="quick-link-text" readOnly value={quickLinksText} autoSize={{ minRows: 3, maxRows: 8 }} />
-              </Space>
-            ) : null}
-            <Table
-              size="small"
-              rowKey="key"
-              dataSource={results}
-              pagination={{ pageSize: 8 }}
-              scroll={{ x: 760 }}
-              columns={[
-                { title: '邮箱', dataIndex: 'email', width: 220 },
-                {
-                  title: '结果',
-                  dataIndex: 'status',
-                  width: 90,
-                  render: (status) =>
-                    status === 'success' ? <Tag color="success">成功</Tag> : <Tag color="error">失败</Tag>,
-                },
-                {
-                  title: '快捷链接',
-                  dataIndex: 'quickLink',
-                  render: (value) =>
-                    value ? (
-                      <Typography.Paragraph className="quick-link-text" ellipsis={{ rows: 2, tooltip: value }} copyable={{ text: value }}>
-                        {value}
-                      </Typography.Paragraph>
-                    ) : (
-                      <Typography.Text type="secondary">无</Typography.Text>
-                    ),
-                },
-                { title: '说明', dataIndex: 'message', width: 220 },
-                {
-                  title: '操作',
-                  width: 110,
-                  render: (_, row) =>
-                    row.quickLink ? (
-                      <Button size="small" icon={<CopyOutlined />} onClick={() => copyText(row.quickLink, '快捷链接已复制')}>
-                        复制
-                      </Button>
-                    ) : null,
-                },
-              ]}
-            />
-          </Space>
-        </ProCard>
+        <section className="surface-card">
+          <Progress percent={percent} status={running ? 'active' : 'normal'} showInfo={false} />
+          <p className="muted-line">
+            已处理 {current} / {lines.length}
+          </p>
+          {quickLinksText ? (
+            <button
+              className={`copy-pill ${copiedAll ? 'is-copied' : ''}`}
+              type="button"
+              onClick={async () => {
+                const ok = await handleCopy(quickLinksText, '已复制全部快捷链接');
+                if (ok) {
+                  setCopiedAll(true);
+                  setTimeout(() => setCopiedAll(false), 1600);
+                }
+              }}
+            >
+              {copiedAll ? <CheckIcon size={16} /> : <CopyIcon size={16} />}
+              {copiedAll ? '已复制全部' : '一键复制全部快捷链接'}
+            </button>
+          ) : null}
+          <div className="result-list">
+            {results.map((row) => (
+              <article key={row.key} className="result-card">
+                <div className="result-card-top">
+                  <strong>{row.email || '未知邮箱'}</strong>
+                  <span className={`status-pill ${row.status === 'success' ? 'tone-success' : 'tone-danger'}`}>
+                    {row.status === 'success' ? '成功' : '失败'}
+                  </span>
+                </div>
+                <p className="muted-line">{row.message}</p>
+                {row.quickLink ? (
+                  <button className="copy-pill" type="button" onClick={() => handleCopy(row.quickLink, '快捷链接已复制')}>
+                    <CopyIcon size={16} />
+                    复制快捷链接
+                  </button>
+                ) : null}
+              </article>
+            ))}
+          </div>
+        </section>
       ) : null}
-    </Space>
+    </div>
   );
 }

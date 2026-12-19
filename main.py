@@ -1812,11 +1812,9 @@ def render_admin_login_page(error_message: Optional[str] = None) -> str:
     error_html = ""
     if error_message:
         error_html = f"""
-        <div class="ant-alert ant-alert-error auth-error" role="alert">
-          <span class="ant-alert-icon">!</span>
-          <div class="ant-alert-content">
-            <div class="ant-alert-message">{escape(error_message)}</div>
-          </div>
+        <div class="auth-error" role="alert">
+          <span class="auth-error-icon">!</span>
+          <div>{escape(error_message)}</div>
         </div>
         """
 
@@ -1825,62 +1823,58 @@ def render_admin_login_page(error_message: Optional[str] = None) -> str:
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef2f6" />
   <title>后台登录</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/auth-pages.css" />
 </head>
 <body class="auth-page auth-page-admin">
-  <div class="auth-layout-shell">
-    <aside class="auth-aside">
-      <div class="auth-brand">
-        <span class="auth-logo">OM</span>
+  <div class="auth-shell">
+    <header class="auth-nav">
+      <a class="auth-brand" href="/">
+        <span class="auth-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+        </span>
         <span>Outlook Manager</span>
-      </div>
-      <h1>邮箱管理控制台</h1>
-      <p>统一管理 Outlook 账户、令牌刷新、邮件查询和接口调试。</p>
-      <div class="auth-metrics">
-        <div>
-          <strong>IMAP</strong>
-          <span>连接池</span>
-        </div>
-        <div>
-          <strong>Graph</strong>
-          <span>API 模式</span>
-        </div>
-        <div>
-          <strong>RT</strong>
-          <span>定时刷新</span>
-        </div>
-      </div>
-    </aside>
+      </a>
+      <button class="theme-toggle" type="button" data-theme-toggle aria-label="外观">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.8v1.6M12 18.6v1.6M3.8 12h1.6M18.6 12h1.6M6.1 6.1l1.1 1.1M16.8 16.8l1.1 1.1M17.9 6.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/></svg>
+      </button>
+    </header>
     <main class="auth-main">
-      <div class="ant-card auth-card">
-        <div class="ant-card-body">
-          <div class="auth-card-header">
-            <span class="auth-card-icon">↗</span>
-            <div>
-              <h2>后台登录</h2>
-              <p>输入管理员密码进入控制台。</p>
+      <div class="auth-emblem" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+      </div>
+      <section class="auth-hero">
+        <h1>登录以继续</h1>
+        <p>使用管理员密码进入控制台。</p>
+      </section>
+      <section class="auth-card">
+        {error_html}
+        <form class="auth-form" method="post" action="/admin/auth/login">
+          <div class="auth-stack">
+            <div class="auth-stack-row">
+              <input id="password" name="password" type="password" autocomplete="current-password" required autofocus placeholder="管理员密码" />
+              <button class="auth-eye" type="button" id="togglePassword" aria-label="显示密码">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 12S6.8 6.8 12 6.8 20.4 12 20.4 12 17.2 17.2 12 17.2 3.6 12 3.6 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
+              </button>
             </div>
           </div>
-          {error_html}
-          <form class="auth-form" method="post" action="/admin/auth/login">
-            <label class="ant-form-item-required" for="password">管理员密码</label>
-            <div class="ant-input-affix-wrapper">
-              <span class="ant-input-prefix">🔒</span>
-              <input id="password" name="password" type="password" autocomplete="current-password" required autofocus placeholder="请输入管理员密码" />
-            </div>
-            <button class="ant-btn ant-btn-primary auth-submit" type="submit">
-              <span>登录后台</span>
-            </button>
-          </form>
-        </div>
-      </div>
+          <button class="auth-submit" type="submit">继续</button>
+        </form>
+      </section>
     </main>
   </div>
+  <script>
+    const passwordInput = document.getElementById("password");
+    const togglePassword = document.getElementById("togglePassword");
+    togglePassword.addEventListener("click", function () {{
+      const hidden = passwordInput.type === "password";
+      passwordInput.type = hidden ? "text" : "password";
+      togglePassword.setAttribute("aria-label", hidden ? "隐藏密码" : "显示密码");
+    }});
+  </script>
 </body>
 </html>
 """
@@ -3838,59 +3832,40 @@ def render_web_mailbox_not_found_page(
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef2f6" />
   <title>{safe_title}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/auth-pages.css" />
 </head>
 <body class="auth-page auth-page-web">
-  <div class="auth-layout-shell">
-    <aside class="auth-aside auth-aside-web">
-      <div class="auth-brand">
-        <span class="auth-logo">IQ</span>
-        <span>Inbox Quick View</span>
-      </div>
-      <h1>邮箱快速查看</h1>
-      <p>当前链接没有匹配到后台已添加的 Outlook 邮箱账户。请检查邮箱地址、邮箱密码，或先在后台添加账户。</p>
-      <div class="auth-metrics">
-        <div>
-          <strong>{status_code}</strong>
-          <span>无法打开</span>
-        </div>
-        <div>
-          <strong>Alias</strong>
-          <span>支持别名识别</span>
-        </div>
-        <div>
-          <strong>Outlook</strong>
-          <span>账户匹配</span>
-        </div>
-      </div>
-    </aside>
+  <div class="auth-shell">
+    <header class="auth-nav">
+      <a class="auth-brand" href="/">
+        <span class="auth-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+        </span>
+        <span>Outlook Manager</span>
+      </a>
+      <button class="theme-toggle" type="button" data-theme-toggle aria-label="外观">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.8v1.6M12 18.6v1.6M3.8 12h1.6M18.6 12h1.6M6.1 6.1l1.1 1.1M16.8 16.8l1.1 1.1M17.9 6.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/></svg>
+      </button>
+    </header>
     <main class="auth-main">
-      <div class="ant-card auth-card">
-        <div class="ant-card-body">
-          <div class="auth-card-header">
-            <span class="auth-card-icon auth-card-icon-error">!</span>
-            <div>
-              <h2>{safe_title}</h2>
-              <p>{safe_headline}</p>
-            </div>
-          </div>
-          <div class="ant-alert ant-alert-error auth-error" role="alert">
-            <span class="ant-alert-icon">!</span>
-            <div class="ant-alert-content">
-              <div class="ant-alert-message">{safe_detail}</div>
-            </div>
-          </div>
-          {email_block}
-          <a class="ant-btn ant-btn-primary auth-submit auth-link-button" href="/">
-            返回邮箱登录
-          </a>
-        </div>
+      <div class="auth-emblem" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
       </div>
+      <section class="auth-hero">
+        <h1>{safe_title}</h1>
+        <p>{safe_headline}</p>
+      </section>
+      <section class="auth-card">
+        <div class="auth-error" role="alert">
+          <div>{safe_detail}</div>
+        </div>
+        {email_block}
+        <a class="auth-link-button" href="/">返回邮箱登录</a>
+      </section>
     </main>
   </div>
 </body>
@@ -4270,71 +4245,59 @@ async def root():
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef2f6" />
   <title>邮箱登录</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet" />
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/auth-pages.css" />
 </head>
 <body class="auth-page auth-page-web">
-  <div class="auth-layout-shell">
-    <aside class="auth-aside auth-aside-web">
-      <div class="auth-brand">
-        <span class="auth-logo">IQ</span>
-        <span>Inbox Quick View</span>
-      </div>
-      <h1>邮箱快速查看</h1>
-      <p>输入已在后台添加的 Outlook 邮箱和邮箱密码后，直接进入网页邮件列表。也可以直接访问 /key=&lt;key&gt;?MailPWD=&lt;邮箱密码&gt;，旧版 /web/{邮箱----邮箱密码} 仍然可用。</p>
-      <div class="auth-metrics">
-        <div>
-          <strong>Inbox</strong>
-          <span>收件箱</span>
-        </div>
-        <div>
-          <strong>Junk</strong>
-          <span>垃圾箱</span>
-        </div>
-        <div>
-          <strong>SSE</strong>
-          <span>实时刷新</span>
-        </div>
-      </div>
-    </aside>
+  <div class="auth-shell">
+    <header class="auth-nav">
+      <a class="auth-brand" href="/">
+        <span class="auth-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
+        </span>
+        <span>Outlook Manager</span>
+      </a>
+      <button class="theme-toggle" type="button" data-theme-toggle aria-label="外观">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><circle cx="12" cy="12" r="3.4"/><path d="M12 3.8v1.6M12 18.6v1.6M3.8 12h1.6M18.6 12h1.6M6.1 6.1l1.1 1.1M16.8 16.8l1.1 1.1M17.9 6.1l-1.1 1.1M7.2 16.8l-1.1 1.1"/></svg>
+      </button>
+    </header>
     <main class="auth-main">
-      <div class="ant-card auth-card">
-        <div class="ant-card-body">
-          <div class="auth-card-header">
-            <span class="auth-card-icon">↘</span>
-            <div>
-              <h2>邮箱登录</h2>
-              <p>登录后将跳转到邮件网页查看页。</p>
-            </div>
-          </div>
-          <div class="ant-alert ant-alert-error auth-error" id="webLoginError" role="alert" hidden style="display: none;">
-            <span class="ant-alert-icon">!</span>
-            <div class="ant-alert-content">
-              <div class="ant-alert-message" id="webLoginErrorText"></div>
-            </div>
-          </div>
-          <form class="auth-form" id="webLoginForm">
-            <label class="ant-form-item-required" for="email">邮箱地址</label>
-            <div class="ant-input-affix-wrapper">
-              <span class="ant-input-prefix">@</span>
-              <input id="email" type="email" required placeholder="example@outlook.com" autocomplete="email" />
-            </div>
-            <label class="ant-form-item-required" for="password">邮箱密码</label>
-            <div class="ant-input-affix-wrapper">
-              <span class="ant-input-prefix">🔑</span>
-              <input id="password" type="text" required placeholder="邮箱密码" autocomplete="current-password" />
-            </div>
-            <button class="ant-btn ant-btn-primary auth-submit" id="webLoginSubmit" type="submit">
-              <span id="webLoginSubmitText">登录并查看邮件</span>
-            </button>
-          </form>
-          <div class="auth-tip" id="tip">目标路径：/key=&lt;key&gt;?MailPWD=&lt;邮箱密码&gt;</div>
-        </div>
+      <div class="auth-emblem" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M4.2 7.2 12 12.4 19.8 7.2"/></svg>
       </div>
+      <section class="auth-hero">
+        <h1>查看邮件</h1>
+        <p>输入已添加的 Outlook 邮箱和密码。</p>
+      </section>
+      <section class="auth-card">
+        <div class="auth-error" id="webLoginError" role="alert" hidden style="display: none;">
+          <div id="webLoginErrorText"></div>
+        </div>
+        <form class="auth-form" id="webLoginForm">
+          <div class="auth-stack">
+            <div class="auth-stack-row">
+              <input id="email" type="email" required placeholder="邮箱地址" autocomplete="email" />
+            </div>
+            <div class="auth-stack-row">
+              <input id="password" type="password" required placeholder="邮箱密码" autocomplete="current-password" />
+              <button class="auth-eye" type="button" id="togglePassword" aria-label="显示密码">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 12S6.8 6.8 12 6.8 20.4 12 20.4 12 17.2 17.2 12 17.2 3.6 12 3.6 12Z"/><circle cx="12" cy="12" r="2.3"/></svg>
+              </button>
+            </div>
+          </div>
+          <button class="auth-submit" id="webLoginSubmit" type="submit">
+            <span id="webLoginSubmitText">继续</span>
+          </button>
+        </form>
+        <details class="auth-help">
+          <summary>需要帮助？</summary>
+          <p>也可以直接打开管理员提供的快捷取件链接。</p>
+        </details>
+        <div class="auth-tip" id="tip" hidden></div>
+      </section>
     </main>
   </div>
 
@@ -4387,7 +4350,7 @@ async def root():
       }
 
       submitButton.disabled = true;
-      submitText.textContent = "正在校验...";
+      submitText.textContent = "正在打开…";
 
       try {
         const response = await fetch("/web-login/validate", {
@@ -4410,20 +4373,27 @@ async def root():
         }
 
         if (payload.quick_link) {
-          tip.textContent = `目标路径：${payload.quick_link}`;
+          if (tip) tip.textContent = "";
           window.location.href = payload.quick_link;
           return;
         }
 
         const credential = `${payload.email_id || email}----${password}`;
-        tip.textContent = `目标路径：/web/${credential}`;
         window.location.href = `/web/${encodeURIComponent(credential)}`;
       } catch (_) {
         showLoginError("无法连接服务器，请稍后重试。");
       } finally {
         submitButton.disabled = false;
-        submitText.textContent = "登录并查看邮件";
+        submitText.textContent = "继续";
       }
+    });
+
+    const passwordInput = document.getElementById("password");
+    const togglePassword = document.getElementById("togglePassword");
+    togglePassword.addEventListener("click", function () {
+      const hidden = passwordInput.type === "password";
+      passwordInput.type = hidden ? "text" : "password";
+      togglePassword.setAttribute("aria-label", hidden ? "隐藏密码" : "显示密码");
     });
   </script>
 </body>

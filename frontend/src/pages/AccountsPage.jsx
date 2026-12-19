@@ -1,39 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  CopyOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  InboxOutlined,
-  ReloadOutlined,
-  TagsOutlined,
-  ThunderboltOutlined,
-} from '@ant-design/icons';
-import {
-  ModalForm,
-  ProDescriptions,
-  ProFormSelect,
-  ProFormText,
-  ProFormTextArea,
-  ProTable,
-} from '@ant-design/pro-components';
-import {
-  App,
-  Badge,
-  Button,
-  Card,
-  Descriptions,
-  Flex,
-  InputNumber,
-  Popconfirm,
-  Select,
-  Space,
-  Switch,
-  Tag,
-  Tooltip,
-  Typography,
-} from 'antd';
+import { useEffect, useState } from 'react';
+import { App, Empty, Form, Input, InputNumber, Modal, Select, Switch } from 'antd';
 import { apiRequest, buildQuery } from '../api.js';
-import { formatDateTime, normalizeTags } from '../utils.js';
+import { PillPager } from '../PillPager.jsx';
+import { CheckIcon, CopyIcon, EditIcon, RefreshIcon, SearchIcon, TrashIcon } from '../icons.jsx';
+import { copyText, formatDateTime, normalizeTags } from '../utils.js';
 
 const authModeOptions = [
   { label: 'auto（自动识别）', value: 'auto' },
@@ -41,33 +11,23 @@ const authModeOptions = [
   { label: 'graph', value: 'graph' },
 ];
 
-function statusBadge(status) {
-  if (status === 'active') return <Badge status="success" text="正常" />;
-  if (status === 'expired') return <Badge status="warning" text="RT过期" />;
-  return <Badge status="error" text="异常" />;
-}
-
-function unitLabel(unit) {
-  if (unit === 'day') return '天';
-  if (unit === 'hour') return '小时';
-  return '分钟';
+function statusLabel(status) {
+  if (status === 'active') return { text: '正常', tone: 'success' };
+  if (status === 'expired') return { text: 'RT过期', tone: 'warning' };
+  return { text: '异常', tone: 'danger' };
 }
 
 function TokenRefreshPanel({ onRefreshAccounts }) {
   const { message, modal } = App.useApp();
   const [settings, setSettings] = useState(null);
-  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadSettings = async () => {
-    setLoading(true);
     try {
       setSettings(await apiRequest('/token-refresh/settings'));
     } catch (error) {
       message.error(`加载定时刷新设置失败：${error.message}`);
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -123,21 +83,29 @@ function TokenRefreshPanel({ onRefreshAccounts }) {
   };
 
   return (
-    <Card loading={loading} className="toolbar-card" variant="borderless">
-      <Flex align="center" justify="space-between" gap={16} wrap>
-        <Space size="middle" wrap>
-          <Switch
-            checked={Boolean(settings?.enabled)}
-            onChange={(checked) => setSettings((value) => ({ ...(value || {}), enabled: checked }))}
-          />
-          <Typography.Text strong>定时刷新 RT</Typography.Text>
-          <Typography.Text type="secondary">每</Typography.Text>
+    <section className="inset-group">
+      <div className="inset-row">
+        <div>
+          <strong>定时刷新 RT</strong>
+          <p>
+            {settings?.enabled
+              ? `下次 ${formatDateTime(settings.next_run_at, '未计划')}`
+              : `已关闭 · 上次 ${formatDateTime(settings?.last_run_at, '暂无')}`}
+          </p>
+        </div>
+        <Switch
+          checked={Boolean(settings?.enabled)}
+          onChange={(checked) => setSettings((value) => ({ ...(value || {}), enabled: checked }))}
+        />
+      </div>
+      <div className="inset-row">
+        <div className="settings-inline">
+          <span>每</span>
           <InputNumber
             min={1}
             max={100000}
             value={settings?.interval_value || 12}
             onChange={(value) => setSettings((state) => ({ ...(state || {}), interval_value: value || 1 }))}
-            style={{ width: 92 }}
           />
           <Select
             value={settings?.interval_unit || 'hour'}
@@ -147,157 +115,175 @@ function TokenRefreshPanel({ onRefreshAccounts }) {
               { label: '小时', value: 'hour' },
               { label: '天', value: 'day' },
             ]}
-            style={{ width: 96 }}
           />
-          <Typography.Text type="secondary">
-            {settings?.enabled
-              ? `下次 ${formatDateTime(settings.next_run_at, '未计划')}，上次 ${formatDateTime(settings.last_run_at, '暂无')}`
-              : `已关闭，上次 ${formatDateTime(settings?.last_run_at, '暂无')}`}
-          </Typography.Text>
-        </Space>
-        <Space wrap>
-          <Button onClick={updateSettings} loading={saving}>
-            保存设置
-          </Button>
-          <Button type="primary" icon={<ThunderboltOutlined />} onClick={refreshAll} loading={refreshing}>
-            全部刷新 RT
-          </Button>
-        </Space>
-      </Flex>
-      {settings?.enabled ? (
-        <Typography.Text className="small-muted">
-          当前周期：每 {settings.interval_value}
-          {unitLabel(settings.interval_unit)} 自动刷新。
-        </Typography.Text>
-      ) : null}
-    </Card>
+        </div>
+        <div className="settings-inline">
+          <button className="quiet-btn" type="button" onClick={updateSettings} disabled={saving}>
+            保存
+          </button>
+          <button className="quiet-btn" type="button" onClick={refreshAll} disabled={refreshing}>
+            全部刷新
+          </button>
+        </div>
+      </div>
+    </section>
   );
 }
 
-function AccountEditModal({ emailId, open, onOpenChange, onSaved }) {
+function AccountEditModal({ emailId, open, onClose, onSaved }) {
   const { message } = App.useApp();
-  const formRef = useRef();
+  const [form] = Form.useForm();
   const [detail, setDetail] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!open || !emailId) return;
     setDetail(null);
+    setCopied(false);
+    form.resetFields();
     apiRequest(`/accounts/${encodeURIComponent(emailId)}`)
       .then((data) => {
         setDetail(data);
-        formRef.current?.setFieldsValue({
+        form.setFieldsValue({
           mailbox_password: data.mailbox_password || '',
           refresh_token: data.refresh_token || '',
           client_id: data.client_id || '',
           auth_mode: data.auth_mode || 'auto',
-          tags: data.tags || [],
+          tags: (data.tags || []).join(','),
         });
       })
       .catch((error) => {
         message.error(`加载账户信息失败：${error.message}`);
-        onOpenChange(false);
+        onClose();
       });
-  }, [open, emailId]);
+  }, [open, emailId, form, message, onClose]);
+
+  const handleCopy = async (value) => {
+    const ok = await copyText(value);
+    if (ok) {
+      setCopied(true);
+      message.success('快捷链接已复制');
+      setTimeout(() => setCopied(false), 1600);
+    } else {
+      message.error('复制失败，请手动选择链接');
+    }
+  };
 
   return (
-    <ModalForm
-      title={`账户信息 - ${emailId || ''}`}
-      open={open}
-      formRef={formRef}
-      width={760}
-      modalProps={{ destroyOnClose: true }}
-      onOpenChange={onOpenChange}
-      submitter={{ searchConfig: { submitText: '保存账户' } }}
-      onFinish={async (values) => {
-        await apiRequest(`/accounts/${encodeURIComponent(emailId)}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            mailbox_password: values.mailbox_password || null,
-            refresh_token: values.refresh_token,
-            client_id: values.client_id,
-            auth_mode: values.auth_mode || 'auto',
-            tags: normalizeTags(values.tags),
-          }),
-        });
-        message.success('账户信息已更新');
-        onSaved?.();
-        return true;
-      }}
-    >
-      <ProDescriptions column={2} size="small" className="modal-descriptions">
-        <ProDescriptions.Item label="状态">{statusBadge(detail?.status)}</ProDescriptions.Item>
-        <ProDescriptions.Item label="认证模式">
-          <Tag color="blue">{(detail?.auth_mode || '-').toUpperCase()}</Tag>
-        </ProDescriptions.Item>
-        <ProDescriptions.Item label="AT 过期">{formatDateTime(detail?.access_token_expires_at)}</ProDescriptions.Item>
-        <ProDescriptions.Item label="RT 过期">{formatDateTime(detail?.refresh_token_expires_at)}</ProDescriptions.Item>
-      </ProDescriptions>
-      <ProFormText name="mailbox_password" label="邮箱密码" placeholder="用于生成 /key=<key>?MailPWD=<邮箱密码>" />
-      {detail?.quick_link ? (
-        <Space direction="vertical" size={6} className="full-width quick-link-box">
-          <Typography.Text strong>快捷取件链接</Typography.Text>
-          <Typography.Paragraph className="quick-link-text" copyable={{ text: detail.quick_link }}>
-            {detail.quick_link}
-          </Typography.Paragraph>
-          <Button
-            htmlType="button"
-            icon={<CopyOutlined />}
-            onClick={() =>
-              navigator.clipboard.writeText(detail.quick_link).then(
-                () => message.success('快捷链接已复制'),
-                () => message.error('复制失败，请手动选择链接'),
-              )
-            }
-          >
-            复制快捷链接
-          </Button>
-        </Space>
-      ) : (
-        <Typography.Text type="secondary">未设置邮箱密码，暂无快捷链接。旧版 /web/邮箱----密码 仍可使用。</Typography.Text>
-      )}
-      <ProFormTextArea
-        name="refresh_token"
-        label="Refresh Token"
-        fieldProps={{ rows: 4 }}
-        rules={[{ required: true, message: '请输入 refresh_token' }]}
-      />
-      <ProFormText name="client_id" label="Client ID" rules={[{ required: true, message: '请输入 client_id' }]} />
-      <ProFormSelect name="auth_mode" label="认证模式" options={authModeOptions} />
-      <ProFormSelect
-        name="tags"
-        label="标签"
-        fieldProps={{ mode: 'tags', tokenSeparators: [','] }}
-        placeholder="输入标签后回车"
-      />
-      <ProFormTextArea
-        label="当前缓存 Access Token"
-        readonly
-        fieldProps={{ rows: 3, value: detail?.access_token || '未缓存 AT（取件或刷新后显示）' }}
-      />
-    </ModalForm>
+    <Modal title="账户信息" open={open} onCancel={onClose} destroyOnClose width={560} footer={null}>
+      <p className="muted-line">{emailId}</p>
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={async (values) => {
+          setSaving(true);
+          try {
+            await apiRequest(`/accounts/${encodeURIComponent(emailId)}`, {
+              method: 'PUT',
+              body: JSON.stringify({
+                mailbox_password: values.mailbox_password || null,
+                refresh_token: values.refresh_token,
+                client_id: values.client_id,
+                auth_mode: values.auth_mode || 'auto',
+                tags: normalizeTags(values.tags),
+              }),
+            });
+            message.success('账户信息已更新');
+            onSaved?.();
+            onClose();
+          } catch (error) {
+            message.error(`保存失败：${error.message}`);
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <Form.Item name="mailbox_password" label="邮箱密码">
+          <Input placeholder="用于生成快捷取件链接" />
+        </Form.Item>
+        {detail?.quick_link ? (
+          <button className={`copy-pill ${copied ? 'is-copied' : ''}`} type="button" onClick={() => handleCopy(detail.quick_link)}>
+            {copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />}
+            {copied ? '已复制' : '复制快捷链接'}
+          </button>
+        ) : (
+          <p className="muted-line">未设置邮箱密码，暂无快捷链接。</p>
+        )}
+        <Form.Item name="refresh_token" label="Refresh Token" rules={[{ required: true, message: '请输入 refresh_token' }]}>
+          <Input.TextArea rows={4} />
+        </Form.Item>
+        <Form.Item name="client_id" label="Client ID" rules={[{ required: true, message: '请输入 client_id' }]}>
+          <Input />
+        </Form.Item>
+        <Form.Item name="auth_mode" label="认证模式">
+          <Select options={authModeOptions} />
+        </Form.Item>
+        <Form.Item name="tags" label="标签">
+          <Input placeholder="工作,个人,重要" />
+        </Form.Item>
+        <div className="card-actions">
+          <button className="quiet-btn" type="button" onClick={onClose}>
+            取消
+          </button>
+          <button className="primary-capsule" type="submit" disabled={saving}>
+            保存账户
+          </button>
+        </div>
+      </Form>
+    </Modal>
   );
 }
 
 export function AccountsPage({ refreshKey, onOpenEmails, onRefresh }) {
   const { message, modal } = App.useApp();
-  const actionRef = useRef();
+  const [accounts, setAccounts] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(10);
+  const [emailSearch, setEmailSearch] = useState('');
+  const [tagSearch, setTagSearch] = useState('');
+  const [appliedEmail, setAppliedEmail] = useState('');
+  const [appliedTag, setAppliedTag] = useState('');
+  const [loading, setLoading] = useState(false);
   const [editingEmail, setEditingEmail] = useState('');
   const [editOpen, setEditOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState('');
+
+  const loadAccounts = async () => {
+    setLoading(true);
+    try {
+      const query = buildQuery({
+        page,
+        page_size: pageSize,
+        email_search: appliedEmail,
+        tag_search: appliedTag,
+      });
+      const data = await apiRequest(`/accounts?${query}`);
+      setAccounts(data.accounts || []);
+      setTotal(data.total_accounts || 0);
+    } catch (error) {
+      message.error(`加载账户失败：${error.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    actionRef.current?.reload();
-  }, [refreshKey]);
+    loadAccounts();
+  }, [refreshKey, page, pageSize, appliedEmail, appliedTag]);
 
-  const reload = () => {
-    actionRef.current?.reload();
-    onRefresh?.();
+  const applySearch = () => {
+    setPage(1);
+    setAppliedEmail(emailSearch.trim());
+    setAppliedTag(tagSearch.trim());
   };
 
   const refreshAccount = async (emailId) => {
     try {
       await apiRequest(`/accounts/${encodeURIComponent(emailId)}/refresh-token`, { method: 'POST' });
-      message.success(`${emailId} 的 RT/AT 已刷新`);
-      actionRef.current?.reload();
+      message.success('令牌已刷新');
+      loadAccounts();
     } catch (error) {
       message.error(`刷新失败：${error.message}`);
     }
@@ -313,209 +299,155 @@ export function AccountsPage({ refreshKey, onOpenEmails, onRefresh }) {
       onOk: async () => {
         await apiRequest(`/accounts/${encodeURIComponent(emailId)}`, { method: 'DELETE' });
         message.success('账户已删除');
-        actionRef.current?.reload();
+        loadAccounts();
       },
     });
   };
 
-  const columns = [
-    {
-      title: '邮箱',
-      dataIndex: 'email_id',
-      width: 260,
-      search: false,
-      render: (_, row) => (
-        <Space direction="vertical" size={2}>
-          <Typography.Text strong copyable>
-            {row.email_id}
-          </Typography.Text>
-          <Space wrap size={[4, 4]}>
-            {(row.tags || []).map((tag) => (
-              <Tag key={tag} icon={<TagsOutlined />}>
-                {tag}
-              </Tag>
-            ))}
-          </Space>
-        </Space>
-      ),
-    },
-    {
-      title: '邮箱搜索',
-      dataIndex: 'email_search',
-      hideInTable: true,
-    },
-    {
-      title: '标签搜索',
-      dataIndex: 'tag_search',
-      hideInTable: true,
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      search: false,
-      width: 110,
-      responsive: ['sm'],
-      render: (_, row) => statusBadge(row.status),
-    },
-    {
-      title: '协议',
-      dataIndex: 'auth_mode',
-      search: false,
-      width: 92,
-      responsive: ['md'],
-      render: (_, row) => <Tag color="blue">{(row.auth_mode || 'imap').toUpperCase()}</Tag>,
-    },
-    {
-      title: '快捷链接',
-      dataIndex: 'quick_link',
-      search: false,
-      width: 280,
-      render: (_, row) =>
-        row.quick_link ? (
-          <Typography.Paragraph
-            className="quick-link-text"
-            ellipsis={{ rows: 2, tooltip: row.quick_link }}
-            copyable={{ text: row.quick_link, tooltips: ['复制快捷链接', '已复制'] }}
-          >
-            {row.quick_link}
-          </Typography.Paragraph>
-        ) : (
-          <Typography.Text type="secondary">未设置密码</Typography.Text>
-        ),
-    },
-    {
-      title: 'Client ID',
-      dataIndex: 'client_id',
-      search: false,
-      ellipsis: true,
-      copyable: true,
-      responsive: ['xl'],
-    },
-    {
-      title: 'AT 过期',
-      dataIndex: 'access_token_expires_at',
-      search: false,
-      width: 180,
-      responsive: ['lg'],
-      render: (_, row) => formatDateTime(row.access_token_expires_at),
-    },
-    {
-      title: 'RT 过期',
-      dataIndex: 'refresh_token_expires_at',
-      search: false,
-      width: 180,
-      responsive: ['lg'],
-      render: (_, row) => formatDateTime(row.refresh_token_expires_at),
-    },
-    {
-      title: '操作',
-      valueType: 'option',
-      width: 184,
-      fixed: 'right',
-      render: (_, row) => (
-        <Space size={4} className="account-row-actions">
-          <Tooltip title="查看邮件">
-            <Button
-              aria-label="查看邮件"
-              className="account-action-btn"
-              icon={<InboxOutlined />}
-              type="text"
-              onClick={() => onOpenEmails(row.email_id)}
-            />
-          </Tooltip>
-          <Tooltip title="编辑账户">
-            <Button
-              aria-label="编辑账户"
-              className="account-action-btn"
-              icon={<EditOutlined />}
-              type="text"
-              onClick={() => {
-                setEditingEmail(row.email_id);
-                setEditOpen(true);
-              }}
-            />
-          </Tooltip>
-          <Popconfirm
-            title="刷新该账户 RT/AT？"
-            okText="刷新"
-            cancelText="取消"
-            onConfirm={() => refreshAccount(row.email_id)}
-          >
-            <Tooltip title="刷新 RT/AT">
-              <Button aria-label="刷新 RT/AT" className="account-action-btn" icon={<ReloadOutlined />} type="text" />
-            </Tooltip>
-          </Popconfirm>
-          <Tooltip title="删除账户">
-            <Button
-              aria-label="删除账户"
-              className="account-action-btn"
-              danger
-              icon={<DeleteOutlined />}
-              type="text"
-              onClick={() => deleteAccount(row.email_id)}
-            />
-          </Tooltip>
-        </Space>
-      ),
-    },
-  ];
+  const handleCopy = async (account) => {
+    const ok = await copyText(account.quick_link);
+    if (ok) {
+      setCopiedId(account.email_id);
+      message.success('快捷链接已复制');
+      setTimeout(() => setCopiedId(''), 1600);
+    } else {
+      message.error('复制失败，请手动选择链接');
+    }
+  };
 
   return (
-    <Space direction="vertical" size={16} className="full-width">
-      <TokenRefreshPanel onRefreshAccounts={reload} />
-      <ProTable
-        actionRef={actionRef}
-        rowKey="email_id"
-        columns={columns}
-        cardBordered
-        className="admin-table"
-        scroll={{ x: 1080 }}
-        request={async (params) => {
-          const query = buildQuery({
-            page: params.current || 1,
-            page_size: params.pageSize || 10,
-            email_search: params.email_search,
-            tag_search: params.tag_search,
-          });
-          const data = await apiRequest(`/accounts?${query}`);
-          return {
-            data: data.accounts || [],
-            total: data.total_accounts || 0,
-            success: true,
-          };
-        }}
-        pagination={{
-          defaultPageSize: 10,
-          showSizeChanger: true,
-          pageSizeOptions: [10, 20, 50, 100],
-        }}
-        toolbar={{
-          title: '账户列表',
-          tooltip: '点击“邮件”进入账户邮件视图。',
-          actions: [
-            <Button key="refresh" icon={<ReloadOutlined />} onClick={() => actionRef.current?.reload()}>
-              刷新列表
-            </Button>,
-          ],
-        }}
-        search={{
-          labelWidth: 'auto',
-          span: { xs: 24, md: 12, lg: 8 },
+    <div className="stack-lg">
+      <TokenRefreshPanel
+        onRefreshAccounts={() => {
+          loadAccounts();
+          onRefresh?.();
         }}
       />
-      <Card className="quiet-card">
-        <Descriptions size="small" column={{ xs: 1, md: 3 }}>
-          <Descriptions.Item label="凭证存储">SQLite / PostgreSQL</Descriptions.Item>
-          <Descriptions.Item label="令牌缓存">Redis 或进程内缓存</Descriptions.Item>
-          <Descriptions.Item label="邮件协议">IMAP / Microsoft Graph</Descriptions.Item>
-        </Descriptions>
-      </Card>
+
+      <div className="search-pills">
+        <label className="search-pill">
+          <SearchIcon size={16} />
+          <input
+            value={emailSearch}
+            placeholder="搜索邮箱"
+            onChange={(event) => setEmailSearch(event.target.value)}
+            onKeyDown={(event) => event.key === 'Enter' && applySearch()}
+          />
+        </label>
+        <label className="search-pill">
+          <SearchIcon size={16} />
+          <input
+            value={tagSearch}
+            placeholder="搜索标签"
+            onChange={(event) => setTagSearch(event.target.value)}
+            onKeyDown={(event) => event.key === 'Enter' && applySearch()}
+          />
+        </label>
+        <button className="quiet-btn" type="button" onClick={applySearch}>
+          搜索
+        </button>
+        <button
+          className="icon-btn"
+          type="button"
+          aria-label="刷新列表"
+          onClick={() => {
+            loadAccounts();
+            onRefresh?.();
+          }}
+        >
+          <RefreshIcon />
+        </button>
+      </div>
+
+      <section className="inset-group">
+        {loading ? <div className="empty-state muted-line">正在加载账户…</div> : null}
+        {!loading && !accounts.length ? (
+          <div className="empty-state">
+            <Empty description="还没有邮箱账户" />
+          </div>
+        ) : (
+          <div className="account-list">
+            {accounts.map((account) => {
+              const status = statusLabel(account.status);
+              const copied = copiedId === account.email_id;
+              return (
+                <article key={account.email_id} className="account-item">
+                  <div className="account-item-top">
+                    <div className="account-identity">
+                      <span className="avatar">{(account.email_id || '?').slice(0, 1).toUpperCase()}</span>
+                      <div>
+                        <h3>{account.email_id}</h3>
+                        <div className="pill-row">
+                          <span className={`status-pill tone-${status.tone}`}>{status.text}</span>
+                          <span className="status-pill">{(account.auth_mode || 'imap').toUpperCase()}</span>
+                          {(account.tags || []).map((tag) => (
+                            <span key={tag} className="status-pill">
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="account-meta">
+                    <div>
+                      <span>AT 过期</span>
+                      {formatDateTime(account.access_token_expires_at)}
+                    </div>
+                    <div>
+                      <span>RT 过期</span>
+                      {formatDateTime(account.refresh_token_expires_at)}
+                    </div>
+                  </div>
+                  {account.quick_link ? (
+                    <button
+                      className={`copy-pill ${copied ? 'is-copied' : ''}`}
+                      type="button"
+                      onClick={() => handleCopy(account)}
+                    >
+                      {copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />}
+                      {copied ? '已复制快捷链接' : '复制快捷链接'}
+                    </button>
+                  ) : (
+                    <p className="muted-line">未设置密码，暂无快捷链接</p>
+                  )}
+                  <div className="account-actions">
+                    <button className="primary-capsule" type="button" onClick={() => onOpenEmails(account.email_id)}>
+                      查看邮件
+                    </button>
+                    <button
+                      className="icon-btn"
+                      type="button"
+                      aria-label="编辑账户"
+                      onClick={() => {
+                        setEditingEmail(account.email_id);
+                        setEditOpen(true);
+                      }}
+                    >
+                      <EditIcon />
+                    </button>
+                    <button className="icon-btn" type="button" aria-label="刷新令牌" onClick={() => refreshAccount(account.email_id)}>
+                      <RefreshIcon />
+                    </button>
+                    <button className="danger-btn" type="button" aria-label="删除账户" onClick={() => deleteAccount(account.email_id)}>
+                      <TrashIcon />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <PillPager page={page} pageSize={pageSize} total={total} unit="个账户" onChange={(next) => setPage(next)} />
+
       <AccountEditModal
         emailId={editingEmail}
         open={editOpen}
-        onOpenChange={setEditOpen}
-        onSaved={() => actionRef.current?.reload()}
+        onClose={() => setEditOpen(false)}
+        onSaved={loadAccounts}
       />
-    </Space>
+    </div>
   );
 }

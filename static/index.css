@@ -34,7 +34,7 @@
 body {
     min-height: 100vh;
     color: var(--text-main);
-    font-family: "Manrope", "Outfit", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
     line-height: 1.6;
     background:
         radial-gradient(circle at 10% 0%, rgba(17, 182, 138, 0.16), transparent 40%),
