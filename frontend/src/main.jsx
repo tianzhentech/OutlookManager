@@ -7,6 +7,7 @@ import 'dayjs/locale/zh-cn';
 import 'antd/dist/reset.css';
 import './styles.css';
 import { AdminApp } from './AdminApp.jsx';
+import { ToastHost } from './ToastHost.jsx';
 import { WebMailboxApp } from './WebMailboxApp.jsx';
 import { applyTheme, getStoredTheme, resolveTheme } from './theme.js';
 
@@ -45,15 +46,17 @@ function ThemedRoot() {
         colorError: isDark ? '#FF453A' : '#FF3B30',
         colorText: isDark ? '#F5F5F7' : '#1D1D1F',
         colorTextSecondary: isDark ? '#A1A1A6' : '#6E6E73',
-        colorBgLayout: isDark ? '#000000' : '#EEF2F6',
-        colorBgContainer: isDark ? '#1C1C1E' : '#FFFFFF',
-        colorBorder: isDark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.055)',
-        borderRadius: 12,
-        borderRadiusLG: 18,
-        controlHeight: 44,
+        colorBgLayout: isDark ? '#09090B' : '#F5F5F7',
+        colorBgContainer: isDark ? '#141416' : '#FFFFFF',
+        colorBorder: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)',
+        borderRadius: 10,
+        borderRadiusLG: 16,
+        controlHeight: 40,
         fontSize: 16,
         fontFamily:
           '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif',
+        motionDurationMid: '0.18s',
+        motionEaseOut: 'cubic-bezier(0.22, 1, 0.36, 1)',
       },
     }),
     [isDark],
@@ -61,8 +64,9 @@ function ThemedRoot() {
 
   return (
     <ConfigProvider locale={zhCN} theme={themeConfig}>
-      <AntApp message={{ top: 76, maxCount: 1 }}>
+      <AntApp message={{ top: 72, maxCount: 1 }}>
         <RootApp />
+        <ToastHost />
       </AntApp>
     </ConfigProvider>
   );

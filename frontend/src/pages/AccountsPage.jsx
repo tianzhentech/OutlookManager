@@ -3,6 +3,8 @@ import { App, Empty, Form, Input, Modal, Select } from 'antd';
 import { apiRequest, buildQuery } from '../api.js';
 import { PillPager } from '../PillPager.jsx';
 import { CheckIcon, CopyIcon, EditIcon, MoreIcon, RefreshIcon, SearchIcon, TrashIcon } from '../icons.jsx';
+import { useDebouncedValue, usePresence } from '../hooks.js';
+import { showToast } from '../toast.js';
 import { copyText, normalizeTags } from '../utils.js';
 
 const authModeOptions = [
@@ -50,7 +52,7 @@ function AccountEditModal({ emailId, open, onClose, onSaved }) {
     const ok = await copyText(value);
     if (ok) {
       setCopied(true);
-      message.success('快捷链接已复制');
+      showToast('已复制');
       setTimeout(() => setCopied(false), 1600);
     } else {
       message.error('复制失败，请手动选择链接');
@@ -122,6 +124,49 @@ function AccountEditModal({ emailId, open, onClose, onSaved }) {
   );
 }
 
+function RowMenu({ emailId, open, onToggle, onEdit, onRefresh, onDelete }) {
+  const { mounted, leaving } = usePresence(open, 160);
+  return (
+    <div className="row-menu">
+      <button className="icon-btn" type="button" aria-label="更多操作" onClick={onToggle}>
+        <MoreIcon />
+      </button>
+      {mounted ? (
+        <div className={`row-menu-pop ${leaving ? 'is-leaving' : ''}`}>
+          <button
+            type="button"
+            onClick={() => {
+              onEdit(emailId);
+            }}
+          >
+            <EditIcon size={15} />
+            编辑
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onRefresh(emailId);
+            }}
+          >
+            <RefreshIcon size={15} />
+            刷新 RT
+          </button>
+          <button
+            type="button"
+            className="is-danger"
+            onClick={() => {
+              onDelete(emailId);
+            }}
+          >
+            <TrashIcon size={15} />
+            删除
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) {
   const { message, modal } = App.useApp();
   const [accounts, setAccounts] = useState([]);
@@ -130,6 +175,7 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
   const [pageSize] = useState(20);
   const [emailSearch, setEmailSearch] = useState('');
   const [appliedEmail, setAppliedEmail] = useState('');
+  const debouncedSearch = useDebouncedValue(emailSearch, 150);
   const [loading, setLoading] = useState(false);
   const [editingEmail, setEditingEmail] = useState('');
   const [editOpen, setEditOpen] = useState(false);
@@ -137,6 +183,7 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
   const [selected, setSelected] = useState([]);
   const [menuEmail, setMenuEmail] = useState('');
   const [batchBusy, setBatchBusy] = useState(false);
+  const batchPresence = usePresence(selected.length > 0, 200);
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
@@ -162,9 +209,31 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
     loadAccounts();
   }, [refreshKey, page, pageSize, appliedEmail]);
 
-  const applySearch = () => {
+  useEffect(() => {
+    if (!menuEmail) return undefined;
+    const onPointer = (event) => {
+      if (!event.target.closest('.row-menu')) setMenuEmail('');
+    };
+    document.addEventListener('mousedown', onPointer);
+    return () => document.removeEventListener('mousedown', onPointer);
+  }, [menuEmail]);
+
+  useEffect(() => {
+    const next = debouncedSearch.trim();
+    if (next === appliedEmail) return;
+    setPage(1);
+    setAppliedEmail(next);
+  }, [debouncedSearch, appliedEmail]);
+
+  const applySearchNow = () => {
     setPage(1);
     setAppliedEmail(emailSearch.trim());
+  };
+
+  const clearSearch = () => {
+    setEmailSearch('');
+    setPage(1);
+    setAppliedEmail('');
   };
 
   const toggleOne = (emailId) => {
@@ -177,6 +246,7 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
   };
 
   const refreshAccount = async (emailId) => {
+    setMenuEmail('');
     try {
       await apiRequest(`/accounts/${encodeURIComponent(emailId)}/refresh-token`, { method: 'POST' });
       message.success('令牌已刷新');
@@ -187,6 +257,7 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
   };
 
   const deleteAccount = (emailId) => {
+    setMenuEmail('');
     modal.confirm({
       title: `删除账户 ${emailId}？`,
       content: '删除后会移除该账户凭证和缓存令牌。',
@@ -206,7 +277,7 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
     const ok = await copyText(account.quick_link);
     if (ok) {
       setCopiedId(account.email_id);
-      message.success('快捷链接已复制');
+      showToast('已复制');
       setTimeout(() => setCopiedId(''), 1600);
     } else {
       message.error('复制失败，请手动选择链接');
@@ -222,7 +293,7 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
       return;
     }
     const ok = await copyText(links.join('\n'));
-    if (ok) message.success(`已复制 ${links.length} 条快捷链接`);
+    if (ok) showToast(`已复制 ${links.length} 条链接`);
     else message.error('复制失败');
   };
 
@@ -267,6 +338,11 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
 
   return (
     <div className="stack-lg">
+      <div className="page-heading">
+        <h1>账户</h1>
+        <span className="count-badge">{total}</span>
+      </div>
+
       <div className="search-pills">
         <label className="search-pill">
           <SearchIcon size={16} />
@@ -274,12 +350,14 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
             value={emailSearch}
             placeholder="搜索邮箱"
             onChange={(event) => setEmailSearch(event.target.value)}
-            onKeyDown={(event) => event.key === 'Enter' && applySearch()}
+            onKeyDown={(event) => event.key === 'Enter' && applySearchNow()}
           />
+          {emailSearch ? (
+            <button className="search-clear" type="button" aria-label="清除搜索" onClick={clearSearch}>
+              ×
+            </button>
+          ) : null}
         </label>
-        <button className="quiet-btn" type="button" onClick={applySearch}>
-          搜索
-        </button>
         <button
           className="icon-btn"
           type="button"
@@ -312,14 +390,13 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
               </label>
               <div className="account-head-copy">
                 <span>全选</span>
-                <em>共 {total} 个账户</em>
               </div>
-              {!isMobile ? <span className="account-head-actions">操作</span> : null}
             </div>
             {accounts.map((account) => {
               const status = statusLabel(account.status);
               const copied = copiedId === account.email_id;
               const checked = selectedSet.has(account.email_id);
+              const abnormal = account.status !== 'active';
               return (
                 <article key={account.email_id} className={`account-row ${checked ? 'is-checked' : ''}`}>
                   <label className="check-cell">
@@ -327,12 +404,9 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
                   </label>
                   <div className="account-row-main">
                     <div className="account-row-id">
-                      <span className={`status-dot tone-${status.tone}`} />
+                      <span className={`status-dot tone-${status.tone}`} title={status.text} />
                       <strong>{account.email_id}</strong>
-                      {isMobile ? <span className={`status-pill tone-${status.tone}`}>{status.text}</span> : null}
-                    </div>
-                    <div className="pill-row">
-                      {!isMobile ? <span className={`status-pill tone-${status.tone}`}>{status.text}</span> : null}
+                      {abnormal ? <span className={`status-pill tone-${status.tone}`}>{status.text}</span> : null}
                       {(account.tags || []).map((tag) => (
                         <span key={tag} className="status-pill">
                           {tag}
@@ -344,60 +418,26 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
                     {account.quick_link ? (
                       <button className={`copy-pill ${copied ? 'is-copied' : ''}`} type="button" onClick={() => handleCopy(account)}>
                         {copied ? <CheckIcon size={16} /> : <CopyIcon size={16} />}
-                        {copied ? '已复制' : isMobile ? '复制链接' : '复制'}
+                        {copied ? '已复制' : '复制'}
                       </button>
                     ) : (
                       <span className="muted-line">无链接</span>
                     )}
-                    <button className="primary-capsule compact-capsule" type="button" onClick={() => onOpenEmails(account.email_id)}>
+                    <button className="ghost-btn" type="button" onClick={() => onOpenEmails(account.email_id)}>
                       看邮件
                     </button>
-                    <div className="row-menu">
-                      <button
-                        className="icon-btn"
-                        type="button"
-                        aria-label="更多操作"
-                        onClick={() => setMenuEmail((current) => (current === account.email_id ? '' : account.email_id))}
-                      >
-                        <MoreIcon />
-                      </button>
-                      {menuEmail === account.email_id ? (
-                        <div className="row-menu-pop">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingEmail(account.email_id);
-                              setEditOpen(true);
-                              setMenuEmail('');
-                            }}
-                          >
-                            <EditIcon size={15} />
-                            编辑
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              refreshAccount(account.email_id);
-                              setMenuEmail('');
-                            }}
-                          >
-                            <RefreshIcon size={15} />
-                            刷新 RT
-                          </button>
-                          <button
-                            type="button"
-                            className="is-danger"
-                            onClick={() => {
-                              deleteAccount(account.email_id);
-                              setMenuEmail('');
-                            }}
-                          >
-                            <TrashIcon size={15} />
-                            删除
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
+                    <RowMenu
+                      emailId={account.email_id}
+                      open={menuEmail === account.email_id}
+                      onToggle={() => setMenuEmail((current) => (current === account.email_id ? '' : account.email_id))}
+                      onEdit={(emailId) => {
+                        setEditingEmail(emailId);
+                        setEditOpen(true);
+                        setMenuEmail('');
+                      }}
+                      onRefresh={refreshAccount}
+                      onDelete={deleteAccount}
+                    />
                   </div>
                 </article>
               );
@@ -408,8 +448,8 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
 
       <PillPager page={page} pageSize={pageSize} total={total} unit="个账户" onChange={(next) => setPage(next)} />
 
-      {selected.length ? (
-        <div className="batch-bar" role="toolbar" aria-label="批量操作">
+      {batchPresence.mounted ? (
+        <div className={`batch-bar ${batchPresence.leaving ? 'is-leaving' : ''}`} role="toolbar" aria-label="批量操作">
           <div className="batch-bar-head">
             <span>已选 {selected.length} 个</span>
             <button className="batch-cancel" type="button" onClick={() => setSelected([])}>

@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { App, Input, Progress, Select } from 'antd';
 import { apiRequest } from './api.js';
 import { CloseButton } from './CloseButton.jsx';
+import { usePresence } from './hooks.js';
 import { CheckIcon, CopyIcon } from './icons.jsx';
+import { showToast } from './toast.js';
 import { copyText, parseBatchAccountLine } from './utils.js';
 
 const sampleData = `example1@outlook.com----password1----refresh_token_here_1----client_id_here_1
@@ -24,6 +26,7 @@ export function ImportModal({ open, onClose, onImported }) {
   const [quickLinksText, setQuickLinksText] = useState('');
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedLine, setCopiedLine] = useState('');
+  const presence = usePresence(open, 220);
 
   const lines = useMemo(() => text.split('\n').map((line) => line.trim()).filter(Boolean), [text]);
 
@@ -39,7 +42,7 @@ export function ImportModal({ open, onClose, onImported }) {
       return false;
     }
     const ok = await copyText(next);
-    if (ok) message.success(successText || '快捷链接已复制');
+    if (ok) showToast(successText || '已复制');
     else message.error('复制失败，请手动选择链接');
     return ok;
   };
@@ -97,15 +100,14 @@ export function ImportModal({ open, onClose, onImported }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [open, running, onClose]);
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   return (
-    <div className="sheet-backdrop" onClick={resetAndClose}>
-      <section className="import-sheet" role="dialog" aria-modal="true" aria-label="导入账户" onClick={(event) => event.stopPropagation()}>
+    <div className={`sheet-backdrop ${presence.leaving ? 'is-leaving' : ''}`} onClick={resetAndClose}>
+      <section className={`import-sheet ${presence.leaving ? 'is-leaving' : ''}`} role="dialog" aria-modal="true" aria-label="导入账户" onClick={(event) => event.stopPropagation()}>
         <header className="sheet-header">
           <div>
             <h2>导入账户</h2>
-            <p>每行一个账户，支持客户端 ID 在刷新令牌前后两种顺序。</p>
           </div>
           <CloseButton onClick={resetAndClose} />
         </header>

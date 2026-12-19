@@ -41,10 +41,6 @@ export function AdminApp() {
       </header>
 
       <main className="app-main admin-main">
-        <div className="page-heading">
-          <h1>账户</h1>
-          <p>导入、复制快捷链接，并直接查看验证码邮件。</p>
-        </div>
         <AccountsPage
           refreshKey={refreshKey}
           isMobile={isMobile}

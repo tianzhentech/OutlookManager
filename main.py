@@ -1860,7 +1860,7 @@ def render_admin_login_page(error_message: Optional[str] = None) -> str:
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#eef2f6" />
+  <meta name="theme-color" content="#f5f5f7" />
   <meta name="application-name" content="Zect Mail" />
   <meta name="apple-mobile-web-app-title" content="Zect Mail" />
   <title>Zect Mail · 管理后台</title>
@@ -1883,8 +1883,7 @@ def render_admin_login_page(error_message: Optional[str] = None) -> str:
         {zect_brand_icon_svg("admin-hero")}
       </div>
       <section class="auth-hero">
-        <h1>登录以继续</h1>
-        <p>使用管理员密码进入控制台。</p>
+        <h1>登录</h1>
       </section>
       <section class="auth-card">
         {error_html}
@@ -3869,7 +3868,7 @@ def render_web_mailbox_not_found_page(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#eef2f6" />
+  <meta name="theme-color" content="#f5f5f7" />
   <meta name="application-name" content="Zect Mail" />
   <title>Zect Mail · {safe_title}</title>
   <script src="/static/theme.js"></script>
@@ -4281,7 +4280,7 @@ async def root():
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#eef2f6" />
+  <meta name="theme-color" content="#f5f5f7" />
   <meta name="application-name" content="Zect Mail" />
   <meta name="apple-mobile-web-app-title" content="Zect Mail" />
   <title>Zect Mail</title>
@@ -4305,14 +4304,12 @@ async def root():
       </div>
       <section class="auth-hero">
         <h1>快捷取件</h1>
-        <p>粘贴邮箱密码或快捷链接，马上查看验证码。</p>
       </section>
       <section class="auth-card">
         <div class="auth-error" id="webLoginError" role="alert" hidden style="display: none;">
           <div id="webLoginErrorText"></div>
         </div>
         <form class="auth-form" id="webLoginForm">
-          <p class="auth-paste-hint">支持粘贴 邮箱----密码、邮箱:密码，或完整快捷取件链接。</p>
           <div class="auth-stack">
             <div class="auth-stack-row">
               <input id="email" type="text" inputmode="email" required placeholder="邮箱地址或粘贴快捷链接" autocomplete="username" />
@@ -4328,10 +4325,6 @@ async def root():
             <span id="webLoginSubmitText">继续</span>
           </button>
         </form>
-        <details class="auth-help">
-          <summary>需要帮助？</summary>
-          <p>也可以直接打开管理员提供的快捷取件链接。</p>
-        </details>
         <div class="auth-tip" id="tip" hidden></div>
       </section>
     </main>
