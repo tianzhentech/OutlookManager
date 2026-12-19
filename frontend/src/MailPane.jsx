@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { App, Empty } from 'antd';
 import { CopyIcon } from './icons.jsx';
-import { copyText, extractVerificationCodes, extractVerificationLinks, formatEmailDate } from './utils.js';
+import { copyText, extractVerificationCodes, extractVerificationLinks, formatEmailDate, parseSender } from './utils.js';
 
 export function friendlyMailError(error) {
   const text = String(error?.message || error || '');
@@ -26,17 +26,6 @@ export function CodeBanner({ codes, onCopy }) {
       </div>
     </div>
   );
-}
-
-function parseSender(fromEmail) {
-  const raw = String(fromEmail || '').trim();
-  if (!raw) return { name: '未知发件人', address: '', initial: '?' };
-  const angled = raw.match(/^(.*)<([^>]+)>$/);
-  if (angled) {
-    const name = angled[1].replace(/["']/g, '').trim() || angled[2];
-    return { name, address: angled[2].trim(), initial: name.slice(0, 1).toUpperCase() };
-  }
-  return { name: raw, address: raw.includes('@') ? raw : '', initial: raw.slice(0, 1).toUpperCase() };
 }
 
 function wrapEmailHtml(html) {

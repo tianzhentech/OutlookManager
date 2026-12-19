@@ -10,6 +10,7 @@ import {
   formatRelativeTime,
   formatUpdatedAgo,
   isCredentialMailError,
+  parseSender,
   pickLatestAction,
   snippetFromDetail,
 } from './utils.js';
@@ -240,11 +241,12 @@ export function QuickMailbox({
             const codes = extractVerificationCodes(row.subject, cached?.body_plain, cached?.body_html);
             const snippet = snippetFromDetail(cached, row.subject);
             if (isMobile) {
+              const sender = parseSender(row.from_email);
               return (
                 <article key={row.message_id} className="mail-card">
                   <button type="button" className="mail-card-main" onClick={() => openDetail(row.message_id, { userPicked: true, openMobile: true })}>
                     <div className="mail-row-top">
-                      <strong>{row.from_email || '未知发件人'}</strong>
+                      <strong>{sender.name}</strong>
                       <time>{formatRelativeTime(row.date)}</time>
                     </div>
                     <div className="mail-row-subject">
@@ -266,6 +268,7 @@ export function QuickMailbox({
                 </article>
               );
             }
+            const sender = parseSender(row.from_email);
             return (
               <article
                 key={row.message_id}
@@ -273,7 +276,7 @@ export function QuickMailbox({
               >
                 <button type="button" className="mail-row-main" onClick={() => openDetail(row.message_id, { userPicked: true })}>
                   <div className="mail-row-top">
-                    <strong>{row.from_email || '未知发件人'}</strong>
+                    <strong>{sender.name}</strong>
                     <time>{formatRelativeTime(row.date)}</time>
                   </div>
                   <div className="mail-row-subject">
@@ -349,7 +352,7 @@ export function QuickMailbox({
               <strong className="latest-code-link">{latestAction.value}</strong>
             )}
             <p>
-              {latestAction.email.from_email || '未知发件人'} · {formatRelativeTime(latestAction.email.date)}
+              {parseSender(latestAction.email.from_email).name} · {formatRelativeTime(latestAction.email.date)}
             </p>
           </div>
           {latestAction.kind === 'code' ? (

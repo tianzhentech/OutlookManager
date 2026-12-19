@@ -70,9 +70,9 @@ body.auth-page {
     display: flex;
     flex-direction: column;
     padding:
-        calc(14px + var(--safe-top))
+        calc(16px + var(--safe-top))
         calc(20px + var(--safe-right))
-        calc(28px + var(--safe-bottom))
+        calc(24px + var(--safe-bottom))
         calc(20px + var(--safe-left));
 }
 
@@ -179,7 +179,7 @@ html[data-theme="dark"] .theme-icon-moon { display: none; }
 
 .auth-card {
     width: 100%;
-    padding: 22px 20px 18px;
+    padding: 24px 20px 20px;
     border: 1px solid var(--hairline);
     border-radius: 22px;
     background: var(--surface);

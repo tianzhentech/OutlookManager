@@ -49,6 +49,12 @@ html[data-theme="dark"] {
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
   --nav-height: 56px;
   --tab-height: 58px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --control-h: 36px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -259,7 +265,7 @@ button, input, textarea, select { font-family: inherit; }
 .app-main {
   width: min(1120px, 100%);
   margin: 0 auto;
-  padding: 28px calc(20px + var(--safe-right)) calc(36px + var(--safe-bottom)) calc(20px + var(--safe-left));
+  padding: var(--space-6) calc(20px + var(--safe-right)) calc(36px + var(--safe-bottom)) calc(20px + var(--safe-left));
 }
 
 .mailbox-main,
@@ -268,14 +274,14 @@ button, input, textarea, select { font-family: inherit; }
 }
 
 .app-shell.is-mobile .app-main {
-  padding: 20px calc(16px + var(--safe-right)) calc(28px + var(--safe-bottom)) calc(16px + var(--safe-left));
+  padding: var(--space-5) calc(16px + var(--safe-right)) calc(28px + var(--safe-bottom)) calc(16px + var(--safe-left));
 }
 
 .admin-shell.is-mobile .app-main {
   padding-bottom: calc(108px + var(--safe-bottom));
 }
 
-.page-heading { margin-bottom: 22px; }
+.page-heading { margin-bottom: var(--space-6); }
 
 .page-heading h1 {
   margin: 0 0 6px;
@@ -296,8 +302,8 @@ button, input, textarea, select { font-family: inherit; }
 }
 
 .stack-lg, .stack-md { display: flex; flex-direction: column; }
-.stack-lg { gap: 18px; }
-.stack-md { gap: 14px; }
+.stack-lg { gap: var(--space-4); }
+.stack-md { gap: var(--space-3); }
 
 .surface-card,
 .inset-group {
@@ -339,7 +345,8 @@ button, input, textarea, select { font-family: inherit; }
 
 .search-pills {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 
@@ -348,7 +355,8 @@ button, input, textarea, select { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
+  min-height: var(--control-h);
+  height: var(--control-h);
   padding: 0 14px;
   border-radius: 999px;
   background: var(--surface-2);
@@ -357,7 +365,7 @@ button, input, textarea, select { font-family: inherit; }
 
 .search-pill input {
   width: 100%;
-  min-height: 42px;
+  min-height: 34px;
   border: 0;
   outline: none;
   color: var(--text);
@@ -475,17 +483,26 @@ html[data-theme="dark"] .tone-warning { color: #ff9f0a; }
 
 .account-actions { margin-top: 12px; }
 
+.quick-mailbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 .mail-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: nowrap;
 }
 
 .mail-toolbar .search-pill {
-  flex: 1 1 240px;
-  min-width: min(100%, 220px);
-  max-width: 360px;
+  flex: 0 0 280px;
+  width: 280px;
+  min-width: 260px;
+  max-width: 300px;
+  margin-left: auto;
 }
 
 .mail-split {
@@ -502,25 +519,42 @@ html[data-theme="dark"] .tone-warning { color: #ff9f0a; }
 
 .mail-split-read {
   min-width: 0;
-  padding: 22px 24px 28px;
+  padding: var(--space-6) 28px;
   overflow: auto;
 }
 
-.mail-row { border-bottom: 1px solid var(--separator); }
-.mail-row.is-active { background: rgba(0, 122, 255, 0.08); }
+.mail-list { padding: 4px 0; }
+
+.mail-row { border-bottom: 1px solid var(--hairline); }
+.mail-row:last-child { border-bottom: 0; }
+.mail-row.is-active {
+  margin: 4px 8px;
+  border-bottom-color: transparent;
+  border-radius: 10px;
+  background: rgba(0, 122, 255, 0.08);
+}
+.mail-row:has(+ .mail-row.is-active) { border-bottom-color: transparent; }
 .mail-row.is-unread .mail-row-subject { font-weight: 600; }
 
 .mail-row-main {
   width: 100%;
   min-height: 44px;
-  padding: 13px 16px 12px;
+  padding: 12px 16px;
   text-align: left;
 }
+
+.mail-row.is-active .mail-row-main { padding: 12px; }
 
 .mail-row-top time {
   color: var(--text-tertiary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mail-row-top strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -531,7 +565,7 @@ html[data-theme="dark"] .tone-warning { color: #ff9f0a; }
   margin-top: 4px;
   color: var(--text);
   font-size: 14px;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .unread-dot {
@@ -582,15 +616,15 @@ html[data-theme="dark"] .tone-warning { color: #ff9f0a; }
 }
 
 .mail-pane {
-  padding: 4px 4px 8px;
+  padding: 0;
 }
 
 .mail-pane h2 {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.03em;
-  line-height: 1.25;
+  line-height: 1.3;
 }
 
 .mail-pane-meta {
@@ -928,7 +962,7 @@ html[data-theme="dark"] .plain-email {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
 
 .mailbox-heading > div { min-width: 0; flex: 1; }
@@ -969,8 +1003,8 @@ html[data-theme="dark"] .plain-email {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 16px;
-  padding: 18px 18px 16px;
+  margin-bottom: 0;
+  padding: 24px 28px;
   border: 1px solid var(--hairline);
   border-radius: 22px;
   background: var(--surface);
@@ -1005,19 +1039,24 @@ html[data-theme="dark"] .plain-email {
   margin: 8px 0 0;
   color: var(--text-tertiary);
   font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
 }
 
 .latest-copy { margin-top: 0; min-width: 132px; }
 
 .folder-toggle {
   display: inline-flex;
+  align-items: center;
+  height: var(--control-h);
   padding: 3px;
   border-radius: 999px;
   background: var(--surface-2);
 }
 
 .folder-toggle button {
-  min-height: 36px;
+  min-height: 30px;
+  height: 30px;
   padding: 0 12px;
   border: 0;
   border-radius: 999px;
@@ -1045,11 +1084,11 @@ html[data-theme="dark"] .plain-email {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px;
+  padding: 12px;
 }
 
 .mail-card {
-  padding: 12px 12px 10px;
+  padding: 12px;
   border: 1px solid var(--hairline);
   border-radius: 16px;
   background: var(--surface-solid);
@@ -1107,7 +1146,7 @@ html[data-theme="dark"] .plain-email {
 .mail-sheet-body {
   flex: 1;
   overflow: auto;
-  padding: 16px;
+  padding: 20px 16px 24px;
 }
 
 .verify-link-row { margin: 8px 0 12px; }
@@ -1212,7 +1251,7 @@ html[data-theme="dark"] .keepalive-pill.is-on { color: #30d158; }
   width: min(640px, calc(100vw - 24px));
   max-height: min(86dvh, 820px);
   overflow: auto;
-  padding: 18px;
+  padding: 20px;
   border-radius: 22px;
   transform: translate(-50%, -50%);
 }
@@ -1270,10 +1309,8 @@ html[data-theme="dark"] .keepalive-pill.is-on { color: #30d158; }
   word-break: break-word;
 }
 
-.quick-mailbox.is-compact .latest-code-banner,
-.quick-mailbox.is-compact .mail-toolbar,
-.quick-mailbox.is-compact .quiet-alert {
-  margin-bottom: 12px;
+.quick-mailbox.is-compact .latest-code-banner {
+  padding: 20px 24px;
 }
 
 .close-btn { color: var(--text-secondary); }
@@ -1506,6 +1543,8 @@ html[data-theme="dark"] .check-cell input {
 
   .nav-tools { gap: 6px; }
 
+  :root { --control-h: 40px; }
+
   .icon-btn,
   .quiet-btn,
   .danger-btn,
@@ -1561,6 +1600,7 @@ html[data-theme="dark"] .check-cell input {
   .latest-code-banner {
     flex-direction: column;
     align-items: stretch;
+    padding: 20px;
   }
 
   .account-table.is-mobile .account-table-head,
@@ -1590,9 +1630,24 @@ html[data-theme="dark"] .check-cell input {
     line-height: 1.25;
   }
 
-  .mail-drawer .mail-toolbar {
+  .mail-drawer .mail-toolbar,
+  .mail-toolbar {
+    flex-direction: column;
     align-items: stretch;
+    justify-content: flex-start;
+    gap: 10px;
   }
+
+  .mail-toolbar .search-pill {
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    margin-left: 0;
+  }
+
+  .folder-toggle { width: 100%; }
+  .folder-toggle button { flex: 1; }
 
   .mail-split {
     grid-template-columns: 1fr;
@@ -1601,9 +1656,10 @@ html[data-theme="dark"] .check-cell input {
 
   .mail-split-list { border-right: 0; }
 
-  .mail-toolbar,
   .account-actions,
   .card-actions { width: 100%; }
+
+  .mail-split-read { padding: 20px 16px 24px; }
 
   .inset-row {
     align-items: flex-start;
