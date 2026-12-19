@@ -13,7 +13,6 @@
 - **📊 数据统计**: 显示邮件统计信息（总数、未读、今日邮件等）
 - **📤 数据导出**: 支持导出邮件列表为CSV格式
 - **🚀 高性能**: 连接池优化、智能缓存、批量处理
-- **📖 API文档**: 完整的RESTful API接口文档
 
 ### 🎨 用户界面
 
@@ -25,10 +24,6 @@
 ![账户管理](docs/images/account-management.png)
 ![账户批量管理](docs/images/account-add.png)
 *邮箱账户管理页面，支持添加、删除和查看邮箱状态*
-
-#### API接口文档
-![API文档](docs/images/api-docs.png)
-*完整的API接口文档，支持在线测试*
 
 ### 🔧 技术特性
 
@@ -116,7 +111,6 @@ uv run uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
 启动成功后，在浏览器中访问：
 - **Web界面**: http://localhost:8000
 - **管理后台**: http://localhost:8000/admin
-- **API文档**: http://localhost:8000/docs
 - **API状态**: http://localhost:8000/api
 
 ## 📚 使用指南
@@ -135,12 +129,9 @@ uv run uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
 3. 使用过滤器按条件筛选
 4. 点击邮件查看详细内容
 
-### 3️⃣ API调用
+### 3️⃣ 快捷取件
 
-查看"API管理"页面获取完整的接口文档，支持：
-- 获取邮箱列表：`GET /accounts`
-- 获取邮件列表：`GET /emails/{email_id}`
-- 获取邮件详情：`GET /emails/{email_id}/{message_id}`（IMAP: `{folder}-{id}`，Graph: `GRAPH-{encoded_id}`）
+导入成功后可复制 `/key=<key>?MailPWD=<邮箱密码>` 链接，直接打开对应邮箱的邮件列表。
 
 ## 🚀 部署指南
 
@@ -296,7 +287,7 @@ python -m pytest --cov=main tests/
 
 - **问题报告**: 请在GitHub Issues中提交
 - **功能建议**: 欢迎提交Pull Request
-- **技术支持**: 查看API文档或联系开发团队
+- **技术支持**: 联系开发团队
 ---
 
 **🎉 感谢使用Outlook邮件管理系统！**

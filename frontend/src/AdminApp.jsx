@@ -1,41 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ApiOutlined,
-  CloudSyncOutlined,
   InboxOutlined,
   LogoutOutlined,
   MailOutlined,
   PlusOutlined,
   UnorderedListOutlined,
 } from '@ant-design/icons';
-import { PageContainer, ProLayout } from '@ant-design/pro-components';
-import { Button, Dropdown, Space, Typography } from 'antd';
 import { AccountsPage } from './pages/AccountsPage.jsx';
-import { ApiDocsPage } from './pages/ApiDocsPage.jsx';
 import { BatchAddPage } from './pages/BatchAddPage.jsx';
 import { EmailsPage } from './pages/EmailsPage.jsx';
+import { useIsMobile } from './hooks.js';
 
-const routes = [
-  {
-    path: '/accounts',
-    name: '邮箱账户',
-    icon: <UnorderedListOutlined />,
-  },
-  {
-    path: '/add-account',
-    name: '添加账户',
-    icon: <PlusOutlined />,
-  },
-  {
-    path: '/emails',
-    name: '邮件查看',
-    icon: <InboxOutlined />,
-  },
-  {
-    path: '/api-docs',
-    name: 'API 管理',
-    icon: <ApiOutlined />,
-  },
+const NAV_ITEMS = [
+  { path: '/accounts', name: '账户', icon: <UnorderedListOutlined /> },
+  { path: '/add-account', name: '添加', icon: <PlusOutlined /> },
+  { path: '/emails', name: '邮件', icon: <InboxOutlined /> },
 ];
 
 function parseHash() {
@@ -46,37 +25,64 @@ function parseHash() {
       emailId: decodeURIComponent(hash.replace('/emails/', '')),
     };
   }
+  if (hash === '/api-docs') {
+    return { pathname: '/accounts', emailId: '' };
+  }
   return {
     pathname: hash,
     emailId: '',
   };
 }
 
+function scrollAppToTop() {
+  window.scrollTo(0, 0);
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
+}
+
 function titleForRoute(pathname) {
-  if (pathname === '/add-account') return '添加邮箱账户';
-  if (pathname === '/emails') return '邮件查看';
-  if (pathname === '/api-docs') return 'API 管理';
-  return '邮箱账户';
+  if (pathname === '/add-account') return '添加账户';
+  if (pathname === '/emails') return '邮件';
+  return '账户';
+}
+
+function subtitleForRoute(pathname) {
+  if (pathname === '/add-account') return '按行导入一个或多个 Outlook 邮箱。';
+  if (pathname === '/emails') return '查看、筛选并导出当前账户的邮件。';
+  return '管理凭证、快捷链接和令牌刷新。';
 }
 
 export function AdminApp() {
+  const isMobile = useIsMobile();
   const [route, setRouteState] = useState(parseHash);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
-    const syncRoute = () => setRouteState(parseHash());
-    window.addEventListener('hashchange', syncRoute);
-    return () => window.removeEventListener('hashchange', syncRoute);
+    const syncRoute = () => {
+      const next = parseHash();
+      if ((window.location.hash.replace(/^#/, '') || '') === '/api-docs') {
+        window.location.hash = '/accounts';
+      }
+      setRouteState(next);
+    };
+    const onHashChange = () => {
+      syncRoute();
+      scrollAppToTop();
+    };
+    window.addEventListener('hashchange', onHashChange);
+    if ((window.location.hash.replace(/^#/, '') || '') === '/api-docs') {
+      window.location.hash = '/accounts';
+    }
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
-
-  const location = useMemo(() => ({ pathname: route.pathname }), [route.pathname]);
 
   const navigate = (pathname, emailId = '') => {
     if (pathname === '/emails' && emailId) {
       window.location.hash = `/emails/${encodeURIComponent(emailId)}`;
-      return;
+    } else {
+      window.location.hash = pathname;
     }
-    window.location.hash = pathname;
+    scrollAppToTop();
   };
 
   const content = useMemo(() => {
@@ -85,9 +91,6 @@ export function AdminApp() {
     }
     if (route.pathname === '/emails') {
       return <EmailsPage emailId={route.emailId} onPickAccount={(emailId) => navigate('/emails', emailId)} />;
-    }
-    if (route.pathname === '/api-docs') {
-      return <ApiDocsPage />;
     }
     return (
       <AccountsPage
@@ -99,78 +102,60 @@ export function AdminApp() {
   }, [route, refreshKey]);
 
   return (
-    <ProLayout
-      title="Outlook Manager"
-      logo={<MailOutlined />}
-      route={{ path: '/', routes }}
-      location={location}
-      menu={{ type: 'group' }}
-      fixedHeader
-      fixSiderbar
-      layout="mix"
-      splitMenus={false}
-      siderWidth={238}
-      token={{
-        header: {
-          colorBgHeader: '#ffffff',
-        },
-        sider: {
-          colorMenuBackground: '#ffffff',
-          colorTextMenu: '#31415f',
-          colorTextMenuSelected: '#1677ff',
-          colorBgMenuItemSelected: '#e8f3ff',
-        },
-      }}
-      avatarProps={false}
-      menuItemRender={(item, dom) => (
-        <button className="menu-link" type="button" onClick={() => navigate(item.path || '/accounts')}>
-          {dom}
-        </button>
-      )}
-      actionsRender={() => [
-        <Dropdown
-          key="account"
-          menu={{
-            items: [
-              {
-                key: 'logout',
-                icon: <LogoutOutlined />,
-                label: <a href="/admin/auth/logout">退出后台</a>,
-              },
-            ],
-          }}
-        >
-          <Button icon={<LogoutOutlined />}>后台会话</Button>
-        </Dropdown>,
-      ]}
-    >
-      <PageContainer
-        title={titleForRoute(route.pathname)}
-        ghost={false}
-        className="admin-page-container"
-        extra={
-          route.pathname === '/accounts' ? (
-            <Space wrap>
-              <Button icon={<CloudSyncOutlined />} onClick={() => setRefreshKey((value) => value + 1)}>
-                刷新
-              </Button>
-            </Space>
-          ) : null
-        }
-      >
-        <Typography.Paragraph className="page-kicker">
-          {route.pathname === '/accounts'
-            ? '管理 OAuth 凭证、标签和令牌刷新状态。'
-            : route.pathname === '/add-account'
-              ? '按行添加一个或多个 Outlook 邮箱账户。'
-            : route.pathname === '/emails'
-              ? '按账户查看最近邮件，支持筛选、详情预览和导出。'
-              : route.pathname === '/api-docs'
-                ? '从后端 OpenAPI 自动读取接口清单。'
-                : null}
-        </Typography.Paragraph>
+    <div className={`app-shell ${isMobile ? 'is-mobile' : 'is-desktop'}`}>
+      <header className="app-nav">
+        <div className="app-nav-inner">
+          <button className="brand-button" type="button" onClick={() => navigate('/accounts')}>
+            <span className="brand-mark">
+              <MailOutlined />
+            </span>
+            <span className="brand-text">Outlook Manager</span>
+          </button>
+          {!isMobile ? (
+            <nav className="desktop-nav" aria-label="后台导航">
+              {NAV_ITEMS.map((item) => (
+                <button
+                  key={item.path}
+                  type="button"
+                  className={`desktop-nav-item ${route.pathname === item.path ? 'is-active' : ''}`}
+                  onClick={() => navigate(item.path)}
+                >
+                  {item.icon}
+                  <span>{item.name === '添加' ? '添加账户' : item.name === '账户' ? '邮箱账户' : '邮件查看'}</span>
+                </button>
+              ))}
+            </nav>
+          ) : null}
+          <a className="nav-logout" href="/admin/auth/logout">
+            <LogoutOutlined />
+            <span>退出</span>
+          </a>
+        </div>
+      </header>
+
+      <main className="app-main">
+        <div className="page-heading">
+          <h1>{titleForRoute(route.pathname)}</h1>
+          <p>{subtitleForRoute(route.pathname)}</p>
+        </div>
         {content}
-      </PageContainer>
-    </ProLayout>
+      </main>
+
+      {isMobile ? (
+        <nav className="tab-bar" aria-label="后台导航">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.path}
+              type="button"
+              className={`tab-bar-item ${route.pathname === item.path ? 'is-active' : ''}`}
+              onClick={() => navigate(item.path)}
+            >
+              {item.icon}
+              <span>{item.name}</span>
+            </button>
+          ))}
+        </nav>
+      ) : null}
+    </div>
   );
 }

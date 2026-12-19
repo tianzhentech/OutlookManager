@@ -20,19 +20,47 @@ createRoot(document.getElementById('root')).render(
       locale={zhCN}
       theme={{
         token: {
-          colorPrimary: '#1677ff',
-          borderRadius: 6,
-          colorBgLayout: '#f5f7fb',
+          colorPrimary: '#007AFF',
+          colorInfo: '#007AFF',
+          colorSuccess: '#34C759',
+          colorWarning: '#FF9500',
+          colorError: '#FF3B30',
+          colorText: '#1D1D1F',
+          colorTextSecondary: '#6E6E73',
+          colorBgLayout: '#F5F5F7',
+          colorBgContainer: '#FFFFFF',
+          colorBorder: 'rgba(60, 60, 67, 0.18)',
+          colorSplit: 'rgba(60, 60, 67, 0.12)',
+          borderRadius: 12,
+          borderRadiusLG: 18,
+          controlHeight: 44,
+          fontSize: 16,
           fontFamily:
-            'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+            '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif',
         },
         components: {
-          Layout: {
-            headerBg: '#ffffff',
-            bodyBg: '#f5f7fb',
+          Button: {
+            controlHeight: 44,
+            borderRadius: 12,
+            fontWeight: 600,
           },
-          Card: {
-            borderRadiusLG: 6,
+          Input: {
+            controlHeight: 44,
+            borderRadius: 12,
+          },
+          Select: {
+            controlHeight: 44,
+            borderRadius: 12,
+          },
+          Segmented: {
+            borderRadius: 10,
+            itemSelectedBg: '#FFFFFF',
+          },
+          Modal: {
+            borderRadiusLG: 18,
+          },
+          Drawer: {
+            paddingLG: 20,
           },
         },
       }}

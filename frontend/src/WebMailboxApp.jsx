@@ -1,33 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  CloudSyncOutlined,
-  EyeOutlined,
-  InboxOutlined,
-  MailOutlined,
-  ReloadOutlined,
-  SearchOutlined,
-} from '@ant-design/icons';
-import { PageContainer, ProCard, ProLayout, ProTable } from '@ant-design/pro-components';
-import {
-  Alert,
-  App,
-  Badge,
-  Button,
-  Descriptions,
-  Drawer,
-  Empty,
-  Input,
-  Pagination,
-  Segmented,
-  Space,
-  Statistic,
-  Tabs,
-  Tag,
-  Tooltip,
-  Typography,
-} from 'antd';
+import { CopyOutlined, MailOutlined, SearchOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Drawer, Empty, Input, Pagination, Segmented } from 'antd';
 import { apiRequest } from './api.js';
-import { formatEmailDate, parseWebPathname } from './utils.js';
+import { useIsMobile } from './hooks.js';
+import { copyText, extractVerificationCodes, formatEmailDate, parseWebPathname } from './utils.js';
 
 const folderOptions = [
   { label: '全部', value: 'all' },
@@ -131,10 +107,26 @@ function filterEmails(emails, search) {
   });
 }
 
+function CodeChips({ codes, onCopy }) {
+  if (!codes.length) return null;
+  return (
+    <div className="code-chip-row">
+      {codes.map((code) => (
+        <button key={code} type="button" className="code-chip" onClick={() => onCopy(code)}>
+          <span>{code}</span>
+          <CopyOutlined />
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function WebMailboxDetailDrawer({ detailUrl, messageId, open, onClose, onRead }) {
   const { message } = App.useApp();
+  const isMobile = useIsMobile();
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState('html');
 
   useEffect(() => {
     if (!open || !detailUrl || !messageId) return;
@@ -146,58 +138,71 @@ function WebMailboxDetailDrawer({ detailUrl, messageId, open, onClose, onRead })
     })
       .then((data) => {
         setDetail(data);
+        setTab(data.body_html ? 'html' : 'plain');
         onRead?.(messageId);
       })
       .catch((error) => message.error(`加载邮件详情失败：${error.message}`))
       .finally(() => setLoading(false));
   }, [detailUrl, messageId, open, message, onRead]);
 
+  const codes = extractVerificationCodes(detail?.subject, detail?.body_plain, detail?.body_html);
+
+  const handleCopy = async (value, label) => {
+    const ok = await copyText(value);
+    if (ok) message.success(label);
+    else message.error('复制失败');
+  };
+
   return (
     <Drawer
-      width="min(1040px, 94vw)"
+      width={isMobile ? '100%' : 'min(860px, 92vw)'}
+      height={isMobile ? '100%' : undefined}
+      placement={isMobile ? 'bottom' : 'right'}
       open={open}
       title={detail?.subject || '邮件详情'}
       onClose={onClose}
       destroyOnClose
+      className="mail-drawer"
     >
       {loading ? (
-        <Typography.Text type="secondary">正在加载邮件详情...</Typography.Text>
+        <p className="muted-line">正在加载邮件详情...</p>
       ) : detail ? (
-        <Space direction="vertical" size={16} className="full-width">
-          <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label="发件人">{detail.from_email || '-'}</Descriptions.Item>
-            <Descriptions.Item label="收件人">{detail.to_email || '-'}</Descriptions.Item>
-            <Descriptions.Item label="日期">{formatEmailDate(detail.date)}</Descriptions.Item>
-            <Descriptions.Item label="邮件 ID">
-              <Typography.Text copyable>{detail.message_id}</Typography.Text>
-            </Descriptions.Item>
-          </Descriptions>
-          <Tabs
-            items={[
-              detail.body_html
-                ? {
-                    key: 'html',
-                    label: 'HTML 视图',
-                    children: <iframe title="webmail-html" className="email-html-frame" sandbox="" srcDoc={detail.body_html} />,
-                  }
-                : null,
-              detail.body_plain
-                ? {
-                    key: 'plain',
-                    label: '纯文本',
-                    children: <pre className="plain-email">{detail.body_plain}</pre>,
-                  }
-                : null,
-              detail.body_html
-                ? {
-                    key: 'source',
-                    label: '源码',
-                    children: <pre className="plain-email dark">{detail.body_html}</pre>,
-                  }
-                : null,
+        <div className="stack-md">
+          <div className="detail-meta">
+            <div>
+              <span>发件人</span>
+              <strong>{detail.from_email || '-'}</strong>
+            </div>
+            <div>
+              <span>收件人</span>
+              <strong>{detail.to_email || '-'}</strong>
+            </div>
+            <div>
+              <span>日期</span>
+              <strong>{formatEmailDate(detail.date)}</strong>
+            </div>
+          </div>
+          {codes.length ? (
+            <div className="code-banner">
+              <span>验证码</span>
+              <CodeChips codes={codes} onCopy={(code) => handleCopy(code, '验证码已复制')} />
+            </div>
+          ) : null}
+          <Segmented
+            value={tab}
+            onChange={setTab}
+            options={[
+              detail.body_html ? { label: 'HTML', value: 'html' } : null,
+              detail.body_plain ? { label: '纯文本', value: 'plain' } : null,
+              detail.body_html ? { label: '源码', value: 'source' } : null,
             ].filter(Boolean)}
           />
-        </Space>
+          {tab === 'html' && detail.body_html ? (
+            <iframe title="webmail-html" className="email-html-frame" sandbox="" srcDoc={detail.body_html} />
+          ) : null}
+          {tab === 'plain' && detail.body_plain ? <pre className="plain-email">{detail.body_plain}</pre> : null}
+          {tab === 'source' && detail.body_html ? <pre className="plain-email dark">{detail.body_html}</pre> : null}
+        </div>
       ) : (
         <Empty description="暂无邮件内容" />
       )}
@@ -367,159 +372,109 @@ export function WebMailboxApp() {
     pushListUrl(nextState);
   };
 
-  const columns = [
-    {
-      title: '主题',
-      dataIndex: 'subject',
-      render: (_, row) => (
-        <Space direction="vertical" size={2} className="webmail-subject-cell">
-          <Space size={8} wrap>
-            {!row.is_read ? <Badge status="processing" /> : <Badge status="default" />}
-            <Button type="link" className="webmail-subject-btn" onClick={() => openDetail(row.message_id)}>
-              {row.subject || '(无主题)'}
-            </Button>
-            {row.has_attachments ? <Tag color="purple">附件</Tag> : null}
-          </Space>
-          <Typography.Text type="secondary" ellipsis>
-            {row.from_email || '-'}
-          </Typography.Text>
-        </Space>
-      ),
-    },
-    {
-      title: '文件夹',
-      dataIndex: 'folder',
-      width: 110,
-      render: (value) => <Tag>{String(value || '-').toUpperCase()}</Tag>,
-    },
-    {
-      title: '发件人',
-      dataIndex: 'from_email',
-      width: 320,
-      ellipsis: true,
-      responsive: ['md'],
-    },
-    {
-      title: '时间',
-      dataIndex: 'date',
-      width: 150,
-      render: (value) => (
-        <Tooltip title={value || '-'}>
-          <span>{formatEmailDate(value)}</span>
-        </Tooltip>
-      ),
-    },
-    {
-      title: '操作',
-      valueType: 'option',
-      width: 96,
-      render: (_, row) => (
-        <Button icon={<EyeOutlined />} type="link" onClick={() => openDetail(row.message_id)}>
-          查看
-        </Button>
-      ),
-    },
-  ];
+  const handleCopy = async (value, label) => {
+    const ok = await copyText(value);
+    if (ok) message.success(label);
+    else message.error('复制失败');
+  };
 
   return (
-    <ProLayout
-      title="Outlook Manager"
-      logo={<MailOutlined />}
-      layout="top"
-      fixedHeader
-      menuRender={false}
-      avatarProps={false}
-      className="webmail-pro-layout"
-      token={{
-        header: {
-          colorBgHeader: '#ffffff',
-        },
-      }}
-      actionsRender={() => [
-        <Button key="switch-mailbox" href="/" icon={<InboxOutlined />}>
-          切换邮箱
-        </Button>,
-      ]}
-    >
-      <PageContainer
-        title="邮箱快速查看"
-        subTitle={mailboxEmail}
-        tags={authMode ? <Tag color="blue">{authMode}</Tag> : null}
-        ghost={false}
-        className="webmail-page-container"
-        extra={
-          <Space wrap>
-            <Badge status={realtime.status} text={realtime.text} />
-            <Button
-              type={hasNewMail ? 'primary' : 'default'}
-              icon={hasNewMail ? <CloudSyncOutlined /> : <ReloadOutlined />}
-              loading={loading}
-              onClick={() => loadEmails(true)}
-            >
-              {hasNewMail ? '刷新查看新邮件' : '手动刷新'}
-            </Button>
-          </Space>
-        }
-      >
-        <Space direction="vertical" size={16} className="full-width webmail-content">
-          <ProCard bordered className="webmail-summary-card">
-            <Space direction="vertical" size={16} className="full-width">
-              <Space align="center" wrap className="full-width webmail-controls">
-                <Segmented value={folder} onChange={handleFolderChange} options={folderOptions} />
-                <Typography.Text type="secondary">最后更新：{lastUpdate || '-'}</Typography.Text>
-              </Space>
-              <div className="webmail-stats-grid">
-                <Statistic title="总邮件" value={total} />
-                <Statistic title="本页邮件" value={emails.length} />
-                <Statistic title="未读" value={emails.filter((email) => !email.is_read).length} />
-                <Statistic title="附件" value={emails.filter((email) => email.has_attachments).length} />
-              </div>
-            </Space>
-          </ProCard>
+    <div className="app-shell mailbox-shell">
+      <header className="app-nav">
+        <div className="app-nav-inner">
+          <div className="brand-button as-static">
+            <span className="brand-mark">
+              <MailOutlined />
+            </span>
+            <span className="brand-text">快速取件</span>
+          </div>
+          <a className="nav-logout" href="/">
+            切换邮箱
+          </a>
+        </div>
+      </header>
+
+      <main className="app-main">
+        <div className="page-heading">
+          <h1>{mailboxEmail}</h1>
+          <p>
+            {authMode ? `${authMode} · ` : ''}
+            {realtime.text}
+            {lastUpdate ? ` · 更新于 ${lastUpdate}` : ''}
+          </p>
+        </div>
+
+        <div className="stack-lg">
+          <section className="surface-card">
+            <div className="mail-hero">
+              <Segmented value={folder} onChange={handleFolderChange} options={folderOptions} />
+              <Button type={hasNewMail ? 'primary' : 'default'} loading={loading} onClick={() => loadEmails(true)}>
+                {hasNewMail ? '查看新邮件' : '刷新'}
+              </Button>
+            </div>
+            <div className="stat-grid">
+              <div><strong>{total}</strong><span>总邮件</span></div>
+              <div><strong>{emails.length}</strong><span>本页</span></div>
+              <div><strong>{emails.filter((email) => !email.is_read).length}</strong><span>未读</span></div>
+              <div><strong>{emails.filter((email) => email.has_attachments).length}</strong><span>附件</span></div>
+            </div>
+          </section>
 
           {loadError ? <Alert showIcon type="error" message="加载失败" description={loadError} /> : null}
 
-          <ProTable
-            rowKey="message_id"
-            columns={columns}
-            dataSource={filteredEmails}
-            loading={loading}
-            search={false}
-            options={false}
-            cardBordered
-            pagination={false}
-            rowClassName={(row) => (!row.is_read ? 'webmail-row-unread' : '')}
-            locale={{
-              emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无邮件" />,
-            }}
-            toolbar={{
-              title: '邮件列表',
-              actions: [
-                <Input
-                  key="search"
-                  allowClear
-                  prefix={<SearchOutlined />}
-                  placeholder="搜索主题、发件人或文件夹"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  className="webmail-search"
-                />,
-              ],
-            }}
-          />
-          <div className="webmail-pagination">
-            <Pagination
-              current={page}
-              pageSize={pageSize}
-              total={total}
-              showSizeChanger
-              showQuickJumper
-              pageSizeOptions={[10, 20, 50, 100]}
-              showTotal={(value) => `共 ${value} 封`}
-              onChange={handlePageChange}
+          <section className="surface-card">
+            <Input
+              allowClear
+              prefix={<SearchOutlined />}
+              placeholder="搜索主题、发件人或文件夹"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
             />
-          </div>
-        </Space>
+            {loading ? <p className="muted-line">正在加载邮件...</p> : null}
+            {!loading && !filteredEmails.length ? (
+              <div className="empty-state">
+                <Empty description="暂无邮件" />
+              </div>
+            ) : (
+              <div className="mail-list">
+                {filteredEmails.map((row) => {
+                  const codes = extractVerificationCodes(row.subject);
+                  return (
+                    <article key={row.message_id} className={`mail-row ${row.is_read ? '' : 'is-unread'}`}>
+                      <button type="button" className="mail-row-main" onClick={() => openDetail(row.message_id)}>
+                        <div className="mail-row-top">
+                          <strong>{row.from_email || '未知发件人'}</strong>
+                          <time>{formatEmailDate(row.date)}</time>
+                        </div>
+                        <div className="mail-row-subject">
+                          {!row.is_read ? <span className="unread-dot" /> : null}
+                          <span>{row.subject || '(无主题)'}</span>
+                        </div>
+                        <div className="pill-row">
+                          <span className="status-pill">{String(row.folder || '-').toUpperCase()}</span>
+                          {row.has_attachments ? <span className="status-pill tone-muted">附件</span> : null}
+                        </div>
+                      </button>
+                      <CodeChips codes={codes} onCopy={(code) => handleCopy(code, '验证码已复制')} />
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+            <div className="pager-row">
+              <Pagination
+                current={page}
+                pageSize={pageSize}
+                total={total}
+                showSizeChanger
+                pageSizeOptions={[10, 20, 50, 100]}
+                showTotal={(value) => `共 ${value} 封`}
+                onChange={handlePageChange}
+              />
+            </div>
+          </section>
+        </div>
+
         <WebMailboxDetailDrawer
           detailUrl={
             detailMessageId ? buildMailboxApi(route, `/message/${encodeURIComponent(detailMessageId)}`) : ''
@@ -529,7 +484,7 @@ export function WebMailboxApp() {
           onClose={closeDetail}
           onRead={markEmailRead}
         />
-      </PageContainer>
-    </ProLayout>
+      </main>
+    </div>
   );
 }
