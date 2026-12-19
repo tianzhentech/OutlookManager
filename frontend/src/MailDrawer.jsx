@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { QuickMailbox } from './QuickMailbox.jsx';
 import { useIsMobile } from './hooks.js';
 
@@ -24,6 +24,15 @@ export function MailDrawer({ emailId, open, onClose }) {
     [emailId],
   );
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open || !emailId) return null;
 
   return (
@@ -32,21 +41,14 @@ export function MailDrawer({ emailId, open, onClose }) {
         className={`mail-drawer ${isMobile ? 'is-mobile' : ''}`}
         role="dialog"
         aria-modal="true"
-        aria-label="查看邮件"
+        aria-label={emailId}
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="sheet-header">
-          <div>
-            <h2>查看邮件</h2>
-            <p>{emailId}</p>
-          </div>
-          <button className="quiet-btn" type="button" onClick={onClose}>
-            关闭
-          </button>
-        </header>
         <QuickMailbox
           isMobile={isMobile}
           compact
+          drawer
+          onClose={onClose}
           listRequest={listRequest}
           detailRequest={detailRequest}
           titleFallback={emailId}

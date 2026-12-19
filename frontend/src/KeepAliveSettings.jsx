@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { App, InputNumber, Select, Switch } from 'antd';
 import { apiRequest } from './api.js';
-import { GearIcon } from './icons.jsx';
+import { ClockIcon } from './icons.jsx';
 import { formatDateTime } from './utils.js';
 
 export function KeepAliveSettings({ onRefreshAccounts }) {
   const { message, modal } = App.useApp();
+  const wrapRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -22,6 +23,22 @@ export function KeepAliveSettings({ onRefreshAccounts }) {
   useEffect(() => {
     loadSettings();
   }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointer = (event) => {
+      if (!wrapRef.current?.contains(event.target)) setOpen(false);
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
 
   const updateSettings = async () => {
     if (!settings) return;
@@ -73,10 +90,17 @@ export function KeepAliveSettings({ onRefreshAccounts }) {
   const enabled = Boolean(settings?.enabled);
 
   return (
-    <div className="keepalive-wrap">
-      <button className={`keepalive-pill ${enabled ? 'is-on' : ''}`} type="button" onClick={() => setOpen((value) => !value)}>
-        <GearIcon size={15} />
+    <div className="keepalive-wrap" ref={wrapRef}>
+      <button
+        className={`keepalive-pill ${enabled ? 'is-on' : ''}`}
+        type="button"
+        aria-label={enabled ? '自动保活：已开启' : '自动保活：已关闭'}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <ClockIcon size={16} />
         <span>{enabled ? '自动保活：已开启' : '自动保活：已关闭'}</span>
+        <i className={`keepalive-dot ${enabled ? 'is-on' : ''}`} />
       </button>
       {open ? (
         <div className="keepalive-popover" role="dialog" aria-label="自动保活设置">

@@ -114,21 +114,45 @@ export function LogoutIcon(props) {
 }
 
 export function ThemeIcon(props) {
+  return <SunIcon {...props} />;
+}
+
+export function SunIcon(props) {
   return (
     <Icon {...props}>
-      <circle cx="12" cy="12" r="3.4" />
-      <path d="M12 3.8v1.6M12 18.6v1.6M3.8 12h1.6M18.6 12h1.6M6.1 6.1l1.1 1.1M16.8 16.8l1.1 1.1M17.9 6.1l-1.1 1.1M7.2 16.8l-1.1 1.1" />
+      <circle cx="12" cy="12" r="3.35" />
+      <path d="M12 3.6v1.7M12 18.7v1.7M3.6 12h1.7M18.7 12h1.7M6.05 6.05l1.2 1.2M16.75 16.75l1.2 1.2M17.95 6.05l-1.2 1.2M7.25 16.75l-1.2 1.2" />
+    </Icon>
+  );
+}
+
+export function MoonIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M15.4 4.6A7.6 7.6 0 1 0 19.4 15 6.15 6.15 0 0 1 15.4 4.6Z" />
+    </Icon>
+  );
+}
+
+export function ClockIcon(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="7.4" />
+      <path d="M12 8.1v4.15l2.7 1.55" />
+    </Icon>
+  );
+}
+
+export function CloseIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M7.2 7.2 16.8 16.8M16.8 7.2 7.2 16.8" />
     </Icon>
   );
 }
 
 export function GearIcon(props) {
-  return (
-    <Icon {...props}>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 4.4v1.7M12 17.9v1.7M4.4 12h1.7M17.9 12h1.7M6.5 6.5l1.2 1.2M16.3 16.3l1.2 1.2M17.5 6.5l-1.2 1.2M7.7 16.3l-1.2 1.2" />
-    </Icon>
-  );
+  return <ClockIcon {...props} />;
 }
 
 export function MoreIcon(props) {

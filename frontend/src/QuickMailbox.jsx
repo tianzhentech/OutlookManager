@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Empty } from 'antd';
 import { apiRequest } from './api.js';
+import { CloseButton } from './CloseButton.jsx';
 import { MailPane, friendlyMailError } from './MailPane.jsx';
 import { BackIcon, CheckIcon, CopyIcon, LinkIcon, RefreshIcon, SearchIcon } from './icons.jsx';
 import {
@@ -9,6 +10,7 @@ import {
   formatRelativeTime,
   formatUpdatedAgo,
   isCredentialMailError,
+  parseSender,
   pickLatestAction,
   snippetFromDetail,
 } from './utils.js';
@@ -32,6 +34,8 @@ export function QuickMailbox({
   detailRequest,
   titleFallback = '快捷取件',
   compact = false,
+  drawer = false,
+  onClose,
 }) {
   const { message } = App.useApp();
   const [folder, setFolder] = useState('all');
@@ -237,11 +241,12 @@ export function QuickMailbox({
             const codes = extractVerificationCodes(row.subject, cached?.body_plain, cached?.body_html);
             const snippet = snippetFromDetail(cached, row.subject);
             if (isMobile) {
+              const sender = parseSender(row.from_email);
               return (
                 <article key={row.message_id} className="mail-card">
                   <button type="button" className="mail-card-main" onClick={() => openDetail(row.message_id, { userPicked: true, openMobile: true })}>
                     <div className="mail-row-top">
-                      <strong>{row.from_email || '未知发件人'}</strong>
+                      <strong>{sender.name}</strong>
                       <time>{formatRelativeTime(row.date)}</time>
                     </div>
                     <div className="mail-row-subject">
@@ -263,6 +268,7 @@ export function QuickMailbox({
                 </article>
               );
             }
+            const sender = parseSender(row.from_email);
             return (
               <article
                 key={row.message_id}
@@ -270,7 +276,7 @@ export function QuickMailbox({
               >
                 <button type="button" className="mail-row-main" onClick={() => openDetail(row.message_id, { userPicked: true })}>
                   <div className="mail-row-top">
-                    <strong>{row.from_email || '未知发件人'}</strong>
+                    <strong>{sender.name}</strong>
                     <time>{formatRelativeTime(row.date)}</time>
                   </div>
                   <div className="mail-row-subject">
@@ -298,19 +304,43 @@ export function QuickMailbox({
 
   return (
     <div className={`quick-mailbox ${compact ? 'is-compact' : ''} ${isMobile ? 'is-mobile' : 'is-desktop'}`}>
-      <div className="mailbox-heading">
-        <div>
-          <h1>{mailboxEmail}</h1>
-          <p className={`live-status ${authFailed ? 'is-paused' : ''}`}>
-            <span className="live-dot" />
-            {statusText}
-            <span className="sr-only">{nowTick}</span>
-          </p>
+      {drawer ? (
+        <header className="sheet-header mailbox-sheet-header">
+          <div>
+            <h2>{mailboxEmail}</h2>
+            <p className={`live-status ${authFailed ? 'is-paused' : ''}`}>
+              <span className="live-dot" />
+              {statusText}
+              <span className="sr-only">{nowTick}</span>
+            </p>
+          </div>
+          <div className="sheet-header-actions">
+            <button
+              className="icon-btn"
+              type="button"
+              aria-label="刷新"
+              onClick={() => loadEmails({ forceRefresh: true }).then((list) => inspectRecent(list))}
+            >
+              <RefreshIcon />
+            </button>
+            <CloseButton onClick={onClose} />
+          </div>
+        </header>
+      ) : (
+        <div className="mailbox-heading">
+          <div>
+            <h1>{mailboxEmail}</h1>
+            <p className={`live-status ${authFailed ? 'is-paused' : ''}`}>
+              <span className="live-dot" />
+              {statusText}
+              <span className="sr-only">{nowTick}</span>
+            </p>
+          </div>
+          <button className="icon-btn" type="button" aria-label="刷新" onClick={() => loadEmails({ forceRefresh: true }).then((list) => inspectRecent(list))}>
+            <RefreshIcon />
+          </button>
         </div>
-        <button className="icon-btn" type="button" aria-label="刷新" onClick={() => loadEmails({ forceRefresh: true }).then((list) => inspectRecent(list))}>
-          <RefreshIcon />
-        </button>
-      </div>
+      )}
 
       {latestAction ? (
         <section className="latest-code-banner">
@@ -322,7 +352,7 @@ export function QuickMailbox({
               <strong className="latest-code-link">{latestAction.value}</strong>
             )}
             <p>
-              {latestAction.email.from_email || '未知发件人'} · {formatRelativeTime(latestAction.email.date)}
+              {parseSender(latestAction.email.from_email).name} · {formatRelativeTime(latestAction.email.date)}
             </p>
           </div>
           {latestAction.kind === 'code' ? (
@@ -371,7 +401,13 @@ export function QuickMailbox({
         <div className="mail-split-list">{list}</div>
         {!isMobile ? (
           <div className="mail-split-read">
-            <MailPane detail={detail} loading={detailLoading} emptyText={emails.length ? '正在打开最新邮件…' : '暂无邮件'} />
+            <MailPane
+              detail={detail}
+              loading={detailLoading}
+              emptyText={emails.length ? '正在打开最新邮件…' : '暂无邮件'}
+              pinnedCode={latestAction?.kind === 'code' ? latestAction.value : ''}
+              pinnedLink={latestAction?.kind === 'link' ? latestAction.value : ''}
+            />
           </div>
         ) : null}
       </section>
@@ -391,10 +427,16 @@ export function QuickMailbox({
               <BackIcon size={16} />
               返回
             </button>
-            <strong>{detail?.subject || '邮件'}</strong>
+            <strong>邮件</strong>
           </header>
           <div className="mail-sheet-body">
-            <MailPane detail={detail} loading={detailLoading} emptyText="暂无邮件内容" />
+            <MailPane
+              detail={detail}
+              loading={detailLoading}
+              emptyText="暂无邮件内容"
+              pinnedCode={latestAction?.kind === 'code' ? latestAction.value : ''}
+              pinnedLink={latestAction?.kind === 'link' ? latestAction.value : ''}
+            />
           </div>
         </div>
       ) : null}

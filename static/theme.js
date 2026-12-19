@@ -25,6 +25,7 @@
       button.setAttribute("aria-label", "外观：" + label);
       button.setAttribute("title", "外观：" + label);
       button.dataset.mode = mode;
+      button.dataset.resolved = next;
     });
   }
 

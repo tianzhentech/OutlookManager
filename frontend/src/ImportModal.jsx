@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { App, Input, Progress, Select } from 'antd';
 import { apiRequest } from './api.js';
+import { CloseButton } from './CloseButton.jsx';
 import { CheckIcon, CopyIcon } from './icons.jsx';
 import { copyText, parseBatchAccountLine } from './utils.js';
 
@@ -87,6 +88,15 @@ export function ImportModal({ open, onClose, onImported }) {
     }
   };
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape' && !running) onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, running, onClose]);
+
   if (!open) return null;
 
   return (
@@ -97,9 +107,7 @@ export function ImportModal({ open, onClose, onImported }) {
             <h2>导入账户</h2>
             <p>每行一个账户，支持客户端 ID 在刷新令牌前后两种顺序。</p>
           </div>
-          <button className="quiet-btn" type="button" onClick={resetAndClose}>
-            关闭
-          </button>
+          <CloseButton onClick={resetAndClose} />
         </header>
 
         {!results.length ? (

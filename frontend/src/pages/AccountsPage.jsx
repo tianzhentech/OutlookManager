@@ -301,22 +301,21 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
           </div>
         ) : (
           <div className={`account-table ${isMobile ? 'is-mobile' : 'is-desktop'}`}>
-            {!isMobile ? (
-              <div className="account-table-head">
-                <label className="check-cell">
-                  <input type="checkbox" checked={accounts.length > 0 && selected.length === accounts.length} onChange={toggleAll} />
-                </label>
-                <span>账户</span>
-                <span>操作</span>
+            <div className={`account-table-head ${isMobile ? 'mobile-head' : ''}`}>
+              <label className="check-cell">
+                <input
+                  type="checkbox"
+                  checked={accounts.length > 0 && selected.length === accounts.length}
+                  onChange={toggleAll}
+                  aria-label="全选"
+                />
+              </label>
+              <div className="account-head-copy">
+                <span>全选</span>
+                <em>共 {total} 个账户</em>
               </div>
-            ) : (
-              <div className="account-table-head mobile-head">
-                <label className="check-cell">
-                  <input type="checkbox" checked={accounts.length > 0 && selected.length === accounts.length} onChange={toggleAll} />
-                  <span>全选</span>
-                </label>
-              </div>
-            )}
+              {!isMobile ? <span className="account-head-actions">操作</span> : null}
+            </div>
             {accounts.map((account) => {
               const status = statusLabel(account.status);
               const copied = copiedId === account.email_id;
@@ -410,17 +409,24 @@ export function AccountsPage({ refreshKey, isMobile, onOpenEmails, onRefresh }) 
       <PillPager page={page} pageSize={pageSize} total={total} unit="个账户" onChange={(next) => setPage(next)} />
 
       {selected.length ? (
-        <div className="batch-bar">
-          <span>已选 {selected.length} 个</span>
-          <button className="quiet-btn" type="button" disabled={batchBusy} onClick={copySelectedLinks}>
-            批量复制快捷链接
-          </button>
-          <button className="quiet-btn" type="button" disabled={batchBusy} onClick={refreshSelected}>
-            批量刷新 RT
-          </button>
-          <button className="danger-btn" type="button" disabled={batchBusy} onClick={deleteSelected}>
-            批量删除
-          </button>
+        <div className="batch-bar" role="toolbar" aria-label="批量操作">
+          <div className="batch-bar-head">
+            <span>已选 {selected.length} 个</span>
+            <button className="batch-cancel" type="button" onClick={() => setSelected([])}>
+              取消选择
+            </button>
+          </div>
+          <div className="batch-bar-actions">
+            <button className="quiet-btn" type="button" disabled={batchBusy} onClick={copySelectedLinks}>
+              复制链接
+            </button>
+            <button className="quiet-btn" type="button" disabled={batchBusy} onClick={refreshSelected}>
+              刷新 RT
+            </button>
+            <button className="danger-btn" type="button" disabled={batchBusy} onClick={deleteSelected}>
+              删除
+            </button>
+          </div>
         </div>
       ) : null}
 

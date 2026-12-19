@@ -32,6 +32,17 @@ export function formatRelativeTime(value) {
   return formatEmailDate(value);
 }
 
+export function parseSender(fromEmail) {
+  const raw = String(fromEmail || '').trim();
+  if (!raw) return { name: '未知发件人', address: '', initial: '?' };
+  const angled = raw.match(/^(.*)<([^>]+)>$/);
+  if (angled) {
+    const name = angled[1].replace(/["']/g, '').trim() || angled[2];
+    return { name, address: angled[2].trim(), initial: name.slice(0, 1).toUpperCase() };
+  }
+  return { name: raw, address: raw.includes('@') ? raw : '', initial: raw.slice(0, 1).toUpperCase() };
+}
+
 export function formatUpdatedAgo(timestamp) {
   if (!timestamp) return '尚未更新';
   const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));

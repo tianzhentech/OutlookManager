@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ThemeIcon } from './icons.jsx';
-import { applyTheme, cycleThemeMode, getStoredTheme } from './theme.js';
+import { MoonIcon, SunIcon } from './icons.jsx';
+import { applyTheme, cycleThemeMode, getStoredTheme, resolveTheme } from './theme.js';
 
 export function ThemeToggle() {
   const [mode, setMode] = useState(getStoredTheme);
+  const [resolved, setResolved] = useState(() => resolveTheme());
 
   useEffect(() => {
     applyTheme(mode);
+    setResolved(resolveTheme(mode));
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => {
-      if (getStoredTheme() === 'system') applyTheme('system');
+      if (getStoredTheme() === 'system') {
+        applyTheme('system');
+        setResolved(resolveTheme('system'));
+      }
     };
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
@@ -25,7 +30,7 @@ export function ThemeToggle() {
       title={`外观：${label}`}
       onClick={() => setMode(cycleThemeMode())}
     >
-      <ThemeIcon />
+      {resolved === 'dark' ? <SunIcon /> : <MoonIcon />}
     </button>
   );
 }

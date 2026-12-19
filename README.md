@@ -1,6 +1,6 @@
-# 📧 Outlook邮件管理系统
+# Zect Mail
 
-一个基于FastAPI和现代Web技术构建的Outlook邮件管理系统，支持多账户管理、邮件查看、搜索过滤等功能。
+一个基于FastAPI和现代Web技术构建的 Outlook 邮件管理系统，支持多账户管理、邮件查看、搜索过滤等功能。
 
 ## ✨ 功能特性
 
@@ -288,4 +288,4 @@ python -m pytest --cov=main tests/
 - **技术支持**: 联系开发团队
 ---
 
-**🎉 感谢使用Outlook邮件管理系统！**
+**感谢使用 Zect Mail。**
