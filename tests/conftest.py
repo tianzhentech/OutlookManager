@@ -20,6 +20,8 @@ def clean_state():
     main.access_token_cache.clear()
     main.access_token_refresh_locks.clear()
     main.access_token_background_tasks.clear()
+    main.email_list_inflight.clear()
+    main.email_list_inflight_guard = None
     with main.email_cache_lock:
         main.email_cache.clear()
         main.email_count_cache.clear()

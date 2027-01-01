@@ -9,6 +9,9 @@ export function friendlyMailError(error) {
   if (/401|invalid_grant|unauthorized|MailPWD|密码/i.test(text)) {
     return '无法读取这个邮箱，请检查账户凭证后重试。';
   }
+  if (/timed out|timeout|超时|504|AbortError|aborted/i.test(text) || error?.name === 'AbortError') {
+    return '加载邮件超时，请重试。';
+  }
   return '暂时无法加载邮件，请稍后重试。';
 }
 
