@@ -5,6 +5,14 @@ import { CloseButton } from './CloseButton.jsx';
 import { MailPane, friendlyMailError } from './MailPane.jsx';
 import { usePresence } from './hooks.js';
 import { BackIcon, CheckIcon, CopyIcon, LinkIcon, RefreshIcon, SearchIcon } from './icons.jsx';
+import {
+  MAILBOX_LIST_TIMEOUT_MS,
+  MAILBOX_POLL_MS,
+  MAILBOX_SLOW_LOAD_MS,
+  createTimeoutController,
+  isAbortError,
+  shouldSkipMailboxPoll,
+} from './mailboxLoad.js';
 import { showToast } from './toast.js';
 import {
   copyText,
@@ -18,7 +26,6 @@ import {
 } from './utils.js';
 
 const PAGE_SIZE = 40;
-const POLL_MS = 5000;
 const INSPECT_COUNT = 5;
 
 function filterEmails(emails, search) {
@@ -45,8 +52,9 @@ export function QuickMailbox({
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [mailboxEmail, setMailboxEmail] = useState(titleFallback);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [slowLoad, setSlowLoad] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [authFailed, setAuthFailed] = useState(false);
   const [search, setSearch] = useState('');
@@ -62,16 +70,34 @@ export function QuickMailbox({
   const userPickedRef = useRef(false);
   const pollStoppedRef = useRef(false);
   const inspectedSignatureRef = useRef('');
+  const inFlightRef = useRef(false);
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef(null);
+  const folderRef = useRef(folder);
+  folderRef.current = folder;
 
   const loadEmails = useCallback(
     async ({ forceRefresh = false, silent = false, nextPage = 1, append = false } = {}) => {
+      if (inFlightRef.current) {
+        if (silent || append) return [];
+        abortRef.current?.abort();
+      }
+
+      const seq = ++requestSeqRef.current;
+      const timeout = createTimeoutController(MAILBOX_LIST_TIMEOUT_MS);
+      abortRef.current = timeout.controller;
+      inFlightRef.current = true;
+      const requestFolder = folderRef.current;
+
       if (!silent) setLoading(!append);
       if (append) setLoadingMore(true);
       if (!silent) setLoadError('');
       try {
-        const data = await apiRequest(listRequest({ folder, page: nextPage, pageSize: PAGE_SIZE, refresh: forceRefresh }), {
+        const data = await apiRequest(listRequest({ folder: requestFolder, page: nextPage, pageSize: PAGE_SIZE, refresh: forceRefresh }), {
           redirectOnUnauthorized: false,
+          signal: timeout.controller.signal,
         });
+        if (seq !== requestSeqRef.current) return [];
         const nextEmails = data.emails || [];
         setEmails((current) => (append ? [...current, ...nextEmails] : nextEmails));
         setTotal(Number(data.total_emails || 0));
@@ -79,10 +105,15 @@ export function QuickMailbox({
         setMailboxEmail(data.email_id || titleFallback);
         setUpdatedAt(Date.now());
         setAuthFailed(false);
+        setLoadError('');
         pollStoppedRef.current = false;
         return nextEmails;
       } catch (error) {
-        const friendly = friendlyMailError(error);
+        if (seq !== requestSeqRef.current) return [];
+        if (isAbortError(error) && !timeout.timedOut()) return [];
+        const friendly = timeout.timedOut()
+          ? '加载邮件超时，请重试。'
+          : friendlyMailError(error);
         setLoadError(friendly);
         if (isCredentialMailError(error)) {
           setAuthFailed(true);
@@ -91,11 +122,17 @@ export function QuickMailbox({
         if (!silent) message.error(friendly);
         return [];
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        timeout.cancel();
+        if (seq === requestSeqRef.current) {
+          inFlightRef.current = false;
+          abortRef.current = null;
+          setLoading(false);
+          setLoadingMore(false);
+          setSlowLoad(false);
+        }
       }
     },
-    [folder, listRequest, message, titleFallback],
+    [listRequest, message, titleFallback],
   );
 
   const inspectRecent = useCallback(
@@ -105,16 +142,15 @@ export function QuickMailbox({
       const signature = recent.map((email) => email.message_id).join('|');
       if (signature && signature === inspectedSignatureRef.current) return;
       inspectedSignatureRef.current = signature;
-      const entries = await Promise.all(
-        recent.map(async (email) => {
-          try {
-            const data = await apiRequest(detailRequest(email.message_id), { redirectOnUnauthorized: false });
-            return [email.message_id, data];
-          } catch (_error) {
-            return [email.message_id, null];
-          }
-        }),
-      );
+      const entries = [];
+      for (const email of recent) {
+        try {
+          const data = await apiRequest(detailRequest(email.message_id), { redirectOnUnauthorized: false });
+          entries.push([email.message_id, data]);
+        } catch (_error) {
+          entries.push([email.message_id, null]);
+        }
+      }
       setDetailsById((current) => {
         const next = { ...current };
         entries.forEach(([id, data]) => {
@@ -133,8 +169,27 @@ export function QuickMailbox({
     setDetail(null);
     setMobileOpen(false);
     setDetailsById({});
+    setEmails([]);
+    setTotal(0);
+    setPage(1);
+    setUpdatedAt(0);
+    setLoadError('');
     loadEmails({ forceRefresh: false, nextPage: 1 }).then((list) => inspectRecent(list));
+    return () => {
+      requestSeqRef.current += 1;
+      abortRef.current?.abort();
+      inFlightRef.current = false;
+    };
   }, [folder, loadEmails, inspectRecent]);
+
+  useEffect(() => {
+    if (!loading || emails.length) {
+      setSlowLoad(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), MAILBOX_SLOW_LOAD_MS);
+    return () => window.clearTimeout(timer);
+  }, [emails.length, loading]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowTick(Date.now()), 4000);
@@ -156,28 +211,44 @@ export function QuickMailbox({
 
   useEffect(() => {
     let timer = 0;
-    const tick = async () => {
-      if (document.hidden || pollStoppedRef.current || authFailed) return;
-      const list = await loadEmails({ forceRefresh: true, silent: true, nextPage: 1 });
-      if (list.length) inspectRecent(list);
+    let cancelled = false;
+    let ticking = false;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(tick, MAILBOX_POLL_MS);
     };
-    const start = () => {
-      window.clearInterval(timer);
-      timer = window.setInterval(tick, POLL_MS);
+    const tick = async () => {
+      if (cancelled || ticking) return;
+      ticking = true;
+      try {
+        if (
+          shouldSkipMailboxPoll({
+            hidden: document.hidden,
+            pollStopped: pollStoppedRef.current,
+            authFailed,
+            inFlight: inFlightRef.current,
+          })
+        ) {
+          return;
+        }
+        const list = await loadEmails({ forceRefresh: true, silent: true, nextPage: 1 });
+        if (!cancelled && list.length) inspectRecent(list);
+      } finally {
+        ticking = false;
+        if (!cancelled && !document.hidden) schedule();
+      }
     };
     const onVisibility = () => {
-      if (document.hidden) {
-        window.clearInterval(timer);
-        return;
-      }
+      window.clearTimeout(timer);
+      if (document.hidden) return;
       tick();
-      start();
     };
-    start();
+    schedule();
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onVisibility);
     return () => {
-      window.clearInterval(timer);
+      cancelled = true;
+      window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onVisibility);
     };
@@ -246,8 +317,12 @@ export function QuickMailbox({
 
   const list = (
     <>
-      {loading && !emails.length ? <p className="muted-line" style={{ padding: 16 }}>正在加载邮件…</p> : null}
-      {!loading && !filteredEmails.length ? (
+      {loading && !emails.length ? (
+        <p className="muted-line" style={{ padding: 16 }}>
+          {slowLoad ? '邮件加载较慢，请稍候…' : '正在加载邮件…'}
+        </p>
+      ) : null}
+      {!loading && !filteredEmails.length && !loadError ? (
         <div className="empty-state">
           <Empty description="暂无邮件" />
         </div>
@@ -434,7 +509,7 @@ export function QuickMailbox({
             <MailPane
               detail={detail}
               loading={detailLoading}
-              emptyText={emails.length ? '正在打开最新邮件…' : '暂无邮件'}
+              emptyText={loading && !emails.length ? (slowLoad ? '邮件加载较慢，请稍候…' : '正在加载邮件…') : emails.length ? '正在打开最新邮件…' : '暂无邮件'}
               pinnedCode={latestAction?.kind === 'code' ? latestAction.value : ''}
               pinnedLink={latestAction?.kind === 'link' ? latestAction.value : ''}
             />

@@ -419,22 +419,26 @@ class IMAPConnectionPool:
             self.connection_count[email] = 0
         return self.connections[email]
 
-    def _take_live_connection(self, email: str) -> Optional[imaplib.IMAP4_SSL]:
-        """在持锁时取出一条仍可用的连接。失效连接会减计数并关闭。"""
+    def _pop_connection_locked(self, email: str) -> Optional[imaplib.IMAP4_SSL]:
+        """在持锁时取出一条空闲连接，探测放到锁外，避免 noop 卡住整个连接池。"""
         connection_queue = self.connections.get(email)
         if connection_queue is None:
             return None
-        while True:
-            try:
-                connection = connection_queue.get_nowait()
-            except Empty:
-                return None
-            try:
-                connection.noop()
-                return connection
-            except Exception:
-                self.connection_count[email] = max(0, self.connection_count.get(email, 1) - 1)
-                self._discard_connection(connection)
+        try:
+            return connection_queue.get_nowait()
+        except Empty:
+            return None
+
+    def _probe_connection(self, email: str, connection: imaplib.IMAP4_SSL) -> Optional[imaplib.IMAP4_SSL]:
+        try:
+            connection.noop()
+            return connection
+        except Exception:
+            with self.lock:
+                if email in self.connection_count:
+                    self.connection_count[email] = max(0, self.connection_count[email] - 1)
+            self._discard_connection(connection)
+            return None
 
     def get_connection(self, email: str, access_token: str) -> imaplib.IMAP4_SSL:
         """
@@ -445,15 +449,23 @@ class IMAPConnectionPool:
         """
         deadline = time.monotonic() + 30
         while True:
+            reused = None
+            create_new = False
+            connection_queue = None
             with self.lock:
                 connection_queue = self._ensure_bucket(email)
-                reused = self._take_live_connection(email)
-                if reused is not None:
+                reused = self._pop_connection_locked(email)
+                if reused is None:
+                    create_new = self.connection_count[email] < self.max_connections
+                    if create_new:
+                        self.connection_count[email] += 1
+
+            if reused is not None:
+                live = self._probe_connection(email, reused)
+                if live is not None:
                     logger.debug(f"Reused existing IMAP connection for {email}")
-                    return reused
-                create_new = self.connection_count[email] < self.max_connections
-                if create_new:
-                    self.connection_count[email] += 1
+                    return live
+                continue
 
             if create_new:
                 try:
@@ -473,13 +485,9 @@ class IMAPConnectionPool:
                 connection = connection_queue.get(timeout=min(0.2, remaining))
             except Empty:
                 continue
-            try:
-                connection.noop()
-                return connection
-            except Exception:
-                with self.lock:
-                    self.connection_count[email] = max(0, self.connection_count.get(email, 1) - 1)
-                self._discard_connection(connection)
+            live = self._probe_connection(email, connection)
+            if live is not None:
+                return live
 
     def return_connection(self, email: str, connection: imaplib.IMAP4_SSL) -> None:
         """
@@ -542,6 +550,15 @@ email_cache = {}  # 邮件列表缓存
 email_count_cache = {}  # 邮件总数缓存，用于检测新邮件
 email_cache_lock = threading.Lock()
 _access_token_lock_guard = threading.Lock()
+email_list_inflight: Dict[str, asyncio.Task] = {}
+email_list_inflight_guard: Optional[asyncio.Lock] = None
+
+
+def get_email_list_inflight_lock() -> asyncio.Lock:
+    global email_list_inflight_guard
+    if email_list_inflight_guard is None:
+        email_list_inflight_guard = asyncio.Lock()
+    return email_list_inflight_guard
 
 
 class SQLiteConnection:
@@ -3147,6 +3164,19 @@ async def list_emails_graph(
         raise HTTPException(status_code=500, detail="Failed to retrieve emails")
 
 
+async def _list_emails_uncached(
+    credentials: AccountCredentials,
+    folder: str,
+    page: int,
+    page_size: int,
+    force_refresh: bool = False
+) -> EmailListResponse:
+    auth_mode = normalize_auth_mode(credentials.auth_mode, default="imap")
+    if auth_mode == "graph":
+        return await list_emails_graph(credentials, folder, page, page_size, force_refresh)
+    return await list_emails_imap(credentials, folder, page, page_size, force_refresh)
+
+
 async def list_emails(
     credentials: AccountCredentials,
     folder: str,
@@ -3154,11 +3184,33 @@ async def list_emails(
     page_size: int,
     force_refresh: bool = False
 ) -> EmailListResponse:
-    """按账户认证模式获取邮件列表"""
+    """按账户认证模式获取邮件列表。相同邮箱与分页的并发请求共用一次拉取。"""
     auth_mode = normalize_auth_mode(credentials.auth_mode, default="imap")
-    if auth_mode == "graph":
-        return await list_emails_graph(credentials, folder, page, page_size, force_refresh)
-    return await list_emails_imap(credentials, folder, page, page_size, force_refresh)
+    resolved_mode = "graph" if auth_mode == "graph" else "imap"
+    cache_key = get_cache_key(credentials.email, resolved_mode, folder, page, page_size)
+
+    if not force_refresh:
+        cached_result = get_cached_emails(cache_key, False)
+        if cached_result:
+            return cached_result
+
+    lock = get_email_list_inflight_lock()
+    async with lock:
+        task = email_list_inflight.get(cache_key)
+        if task is None or task.done():
+            task = asyncio.create_task(
+                _list_emails_uncached(credentials, folder, page, page_size, force_refresh)
+            )
+            email_list_inflight[cache_key] = task
+
+            def _clear_inflight(done_task: asyncio.Task, key: str = cache_key) -> None:
+                if email_list_inflight.get(key) is done_task:
+                    email_list_inflight.pop(key, None)
+
+            task.add_done_callback(_clear_inflight)
+
+    # 客户端断开时继续完成拉取，后续重试可以复用同一次 IMAP/Graph 请求。
+    return await asyncio.shield(task)
 
 
 async def get_email_details_imap(credentials: AccountCredentials, message_id: str) -> EmailDetailsResponse:
